@@ -1,0 +1,35 @@
+import {test, expect} from '@playwright/test';
+
+/**
+ * C8 — the Throughput card carries cheap, derived sample details (peak,
+ * latest, average) with an honesty marker. Everything is computed from the
+ * existing fixed sample series: no polling, no new state, no network.
+ */
+async function chooseConsole(page: import('@playwright/test').Page): Promise<void> {
+  await page.getByRole('link', {name: 'Appearance', exact: true}).click();
+  await page.getByRole('button', {name: /^Console/}).click();
+  await expect(page.locator('html')).toHaveAttribute('data-layout', 'console');
+  await page.locator('#nav a[href="#home"]').click();
+  await expect(page.locator('.console-title')).toBeVisible();
+}
+
+test('console Throughput shows derived sample details without polling', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.goto('/');
+  await chooseConsole(page);
+
+  const detail = page.locator('.card').filter({has: page.getByRole('heading', {name: 'Throughput'})}).locator('.tput-detail');
+  await expect(detail).toBeVisible();
+  // Exact derived string from the fixed series: peak 74, latest 60, avg 55.
+  await expect(detail).toHaveText('peak 74 · latest 60 · avg 55 · sample');
+
+  // Cheap by construction: the numbers are a pure derivation of a fixed sample
+  // series, so a real navigation away and back must reproduce them exactly,
+  // and waiting must never refresh them (no polling timer updates the value).
+  await page.locator('#nav a[href="#profiles"]').click();
+  await expect(page.locator('.console-title')).toHaveText('Routes');
+  await page.locator('#nav a[href="#home"]').click();
+  await expect(detail).toHaveText('peak 74 · latest 60 · avg 55 · sample');
+  await page.waitForTimeout(400);
+  await expect(detail).toHaveText('peak 74 · latest 60 · avg 55 · sample');
+});

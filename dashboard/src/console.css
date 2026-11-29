@@ -199,6 +199,7 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
 :root[data-layout="console"] .legend span { display: inline-flex; align-items: center; gap: .4rem; }
 :root[data-layout="console"] .legend i { width: 8px; height: 8px; border-radius: 2px; background: var(--console-muted); }
 :root[data-layout="console"] .spark { display: block; width: 100%; height: 190px; color: var(--console-muted); }
+:root[data-layout="console"] .tput-detail { margin: var(--space-2) 0 0; font-size: .74rem; line-height: 1.4; color: var(--console-muted); }
 
 :root[data-layout="console"] .power {
   position: relative;
