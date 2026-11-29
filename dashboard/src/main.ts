@@ -753,6 +753,11 @@ function diagnosticsSettings(): string {
   return `<section class="page-section diagnostics-settings" aria-label="Diagnostics"><article class="panel"><div class="panel-heading"><div><span class="label">Diagnostics</span><h2>Recent dashboard events</h2></div><button type="button" class="quiet" data-action="export-logs">Export</button></div><ul class="logs">${logs}</ul></article>${isTauri() ? '' : `<article class="panel danger-zone"><div><h2>Reset local prototype</h2><p class="muted">Remove saved profiles, themes, and settings from this browser only.</p></div>${button('Reset demo data', 'reset-data', 'quiet danger-text')}</article>`}</section>`;
 }
 
+/** Wrap a legacy page with the console identity (heading + card surface) for the console layout. */
+function consoleLegacyPage(label: string, markup: string): string {
+  return `<div class="console-page"><div class="console-head"><h1 class="console-title" tabindex="-1">${esc(label)}</h1></div>${markup}</div>`;
+}
+
 function render(options?: { background?: boolean }): void {
   document.querySelector('#prototype-badge')!.textContent = isTauri() ? 'Live controller' : 'Local prototype';
   document.querySelector<HTMLButtonElement>('#preview')!.hidden = isTauri();
@@ -793,7 +798,11 @@ function render(options?: { background?: boolean }): void {
   if (!editing) {
     const markup = page === 'Home'
       ? (consoleLayout ? consoleHomePage() : homePage())
-      : page === 'Profiles' ? (consoleLayout ? consoleRoutesPage() : profilesPage()) : page === 'Providers' ? providersPage() : page === 'Connectivity' ? connectivityPage() : page === 'Settings' ? settingsPage() + diagnosticsSettings() : appearancePage();
+      : page === 'Profiles' ? (consoleLayout ? consoleRoutesPage() : profilesPage())
+        : page === 'Providers' ? (consoleLayout ? consoleLegacyPage('Providers', providersPage()) : providersPage())
+          : page === 'Connectivity' ? (consoleLayout ? consoleLegacyPage('Network', connectivityPage()) : connectivityPage())
+            : page === 'Settings' ? (consoleLayout ? consoleLegacyPage('Settings', settingsPage() + diagnosticsSettings()) : settingsPage() + diagnosticsSettings())
+              : (consoleLayout ? consoleLegacyPage('Appearance', appearancePage()) : appearancePage());
     if (!options?.background || markup !== renderedPageMarkup) {
       const scrollTop = main.scrollTop;
       const scrollLeft = main.scrollLeft;

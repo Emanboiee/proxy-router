@@ -410,3 +410,32 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
   :root[data-layout="console"] .seg { width: 100%; }
   :root[data-layout="console"] .seg button { flex: 1; padding: 0 8px; }
 }
+
+/* Legacy pages (Providers / Network / Settings / Appearance) under console shell. */
+/* Rebind the legacy studio design tokens to the console palette so runtime-built
+   .appearance-studio / .provider-studio / .connectivity-studio cards read as console. */
+:root[data-layout="console"] .console-page {
+  --accent: #d4ff62;
+  --line: var(--console-line);
+  --surface: var(--console-card, #0c0c0d);
+}
+:root[data-layout="console"] .console-page .appearance-studio,
+:root[data-layout="console"] .console-page .provider-studio,
+:root[data-layout="console"] .console-page .connectivity-studio {
+  background: var(--console-card, #0c0c0d);
+  border: 1px solid var(--console-line);
+  border-radius: 14px;
+}
+:root[data-layout="console"] .console-page .section-heading h1 { display: none; }
+:root[data-layout="console"] .console-page .page-section { margin: 0; }
+:root[data-layout="console"] .console-page .panel {
+  border: 1px solid var(--console-line);
+  border-radius: 14px;
+  background: var(--console-card, #0c0c0d);
+  box-shadow: none;
+  padding: var(--space-4);
+}
+:root[data-layout="console"] .console-page .two-column { gap: var(--space-3); }
+:root[data-layout="console"] .console-page .panel-heading h2,
+:root[data-layout="console"] .console-page .panel > h2 { font-size: 1rem; font-weight: 600; }
+:root[data-layout="console"] .console-page .section-heading .lead { color: var(--console-muted); }
