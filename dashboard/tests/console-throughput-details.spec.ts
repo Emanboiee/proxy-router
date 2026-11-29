@@ -20,8 +20,9 @@ test('console Throughput shows derived sample details without polling', async ({
 
   const detail = page.locator('.card').filter({has: page.getByRole('heading', {name: 'Throughput'})}).locator('.tput-detail');
   await expect(detail).toBeVisible();
-  // Exact derived string from the fixed series: peak 74, latest 60, avg 55.
-  await expect(detail).toHaveText('peak 74 · latest 60 · avg 55 · sample');
+  // Exact derived string from the fixed series, with a unit and more numbers:
+  // peak 74, avg 55, latest 60, min 36 Mb/s across 20 points.
+  await expect(detail).toHaveText('peak 74 Mb/s · avg 55 Mb/s · latest 60 Mb/s · min 36 Mb/s · 20 pts · sample');
 
   // Cheap by construction: the numbers are a pure derivation of a fixed sample
   // series, so a real navigation away and back must reproduce them exactly,
@@ -29,7 +30,7 @@ test('console Throughput shows derived sample details without polling', async ({
   await page.locator('#nav a[href="#profiles"]').click();
   await expect(page.locator('.console-title')).toHaveText('Routes');
   await page.locator('#nav a[href="#home"]').click();
-  await expect(detail).toHaveText('peak 74 · latest 60 · avg 55 · sample');
+  await expect(detail).toHaveText('peak 74 Mb/s · avg 55 Mb/s · latest 60 Mb/s · min 36 Mb/s · 20 pts · sample');
   await page.waitForTimeout(400);
-  await expect(detail).toHaveText('peak 74 · latest 60 · avg 55 · sample');
+  await expect(detail).toHaveText('peak 74 Mb/s · avg 55 Mb/s · latest 60 Mb/s · min 36 Mb/s · 20 pts · sample');
 });

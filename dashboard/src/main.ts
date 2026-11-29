@@ -308,6 +308,7 @@ function consoleHomePage(): string {
   const max = Math.max(...points);
   const latest = points[points.length - 1];
   const avg = Math.round(points.reduce((sum, value) => sum + value, 0) / points.length);
+  const min = Math.min(...points);
   const sparkPoints = points.map((value, index) => `${(index / (points.length - 1)) * 300},${120 - (value / max) * 112 - 4}`).join(' ');
   return `<section class="page-section console-page" data-state="${previewState}">
     <div class="console-head">
@@ -324,7 +325,7 @@ function consoleHomePage(): string {
         <div class="card">
           <div class="card-h"><h2>Throughput</h2><div class="legend"><span><i class="direct-dot" aria-hidden="true"></i>Direct</span></div></div>
           <svg class="spark" viewBox="0 0 300 120" preserveAspectRatio="none" role="img" aria-label="Sample throughput chart"><polyline points="${sparkPoints}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
-          <p class="tput-detail">peak ${max} · latest ${latest} · avg ${avg} · sample</p>
+          <p class="tput-detail">peak ${max} Mb/s · avg ${avg} Mb/s · latest ${latest} Mb/s · min ${min} Mb/s · ${points.length} pts · sample</p>
         </div>
       </div>
     </div>
