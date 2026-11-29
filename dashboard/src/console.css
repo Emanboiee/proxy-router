@@ -210,9 +210,25 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
   border-radius: 8px;
   background: #0b0d08;
   pointer-events: none;
+  transform: translateX(-50%);
+  white-space: normal;
+  width: min(320px, calc(100vw - 24px));
+}
+:root[data-layout="console"] .spark-tip::after {
+  content: "";
+  position: absolute;
+  left: var(--caret-x, 50%);
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  background: #0b0d08;
+  border-right: 1px solid var(--console-accent);
+  border-bottom: 1px solid var(--console-accent);
+  transform: translateX(-50%) rotate(45deg);
 }
 :root[data-layout="console"] .spark-tip[hidden] { display: none; }
-:root[data-layout="console"] .spark-tip-value { font-size: 1rem; color: var(--console-accent); }
+:root[data-layout="console"] .spark-tip-time { font-size: .68rem; color: var(--console-muted); }
+:root[data-layout="console"] .spark-tip-value { font-size: 1.35rem; line-height: 1.1; color: var(--console-accent); }
 :root[data-layout="console"] .tput-detail { margin: var(--space-2) 0 0; font-size: .74rem; line-height: 1.4; color: var(--console-muted); }
 
 :root[data-layout="console"] .power {

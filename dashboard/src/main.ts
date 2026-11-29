@@ -305,6 +305,11 @@ function consoleHomePage(): string {
   const eventRows = events.map(([time, message]) => `<li><span>${message}</span><time>${time}</time></li>`).join('');
   // A deterministic, hand-authored sample series — never live traffic.
   const points = [48, 44, 39, 43, 41, 36, 38, 40, 47, 58, 74, 69, 61, 67, 72, 63, 58, 71, 66, 60];
+  // Deterministic HH:MM sample timestamps (19:00..19:57), one per point — never live traffic.
+  const times = points.map((_point, index) => {
+    const minutes = 19 * 60 + index * 3;
+    return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  });
   const max = Math.max(...points);
   const latest = points[points.length - 1];
   const avg = Math.round(points.reduce((sum, value) => sum + value, 0) / points.length);
@@ -325,8 +330,8 @@ function consoleHomePage(): string {
         <div class="card">
           <div class="card-h"><h2>Throughput</h2><div class="legend"><span><i class="direct-dot" aria-hidden="true"></i>Direct</span></div></div>
           <div class="spark-wrap">
-            <svg class="spark" viewBox="0 0 300 120" preserveAspectRatio="none" role="img" tabindex="0" data-points="${points.join(',')}" aria-label="Sample throughput chart. Hover or use arrow keys to read values."><polyline points="${sparkPoints}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
-            <div class="spark-tip" hidden><strong class="spark-tip-value" aria-live="polite"></strong><span class="tput-detail">peak ${max} Mb/s · avg ${avg} Mb/s · latest ${latest} Mb/s · min ${min} Mb/s · ${points.length} pts · sample</span></div>
+            <svg class="spark" viewBox="0 0 300 120" preserveAspectRatio="none" role="img" tabindex="0" data-points="${points.join(',')}" data-times="${times.join(',')}" aria-label="Sample throughput chart. Hover or use arrow keys to read values."><polyline points="${sparkPoints}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
+            <div class="spark-tip" hidden><span class="spark-tip-time" aria-live="polite"></span><strong class="spark-tip-value" aria-live="polite"></strong><span class="tput-detail">peak ${max} Mb/s · avg ${avg} Mb/s · latest ${latest} Mb/s · min ${min} Mb/s · ${points.length} pts · sample</span></div>
           </div>
         </div>
       </div>
@@ -1214,16 +1219,32 @@ app.addEventListener('keydown', event => {
 function sparkPoint(spark: SVGElement, offsetX: number): string[] {
   return (spark.getAttribute('data-points') ?? '').split(',').filter(Boolean);
 }
-function showSparkTip(spark: SVGElement, index: number): void {
+function showSparkTip(spark: SVGElement, index: number, ratio?: number): void {
   const wrap = spark.closest<HTMLElement>('.spark-wrap');
   const tip = wrap?.querySelector<HTMLElement>('.spark-tip');
   const value = tip?.querySelector<HTMLElement>('.spark-tip-value');
+  const time = tip?.querySelector<HTMLElement>('.spark-tip-time');
   const points = sparkPoint(spark, 0);
+  const times = (spark.getAttribute('data-times') ?? '').split(',').filter(Boolean);
   if (!tip || !value || !points.length) return;
   const clamped = Math.max(0, Math.min(points.length - 1, index));
   spark.setAttribute('data-spark-index', String(clamped));
   value.textContent = `${points[clamped]} Mb/s`;
+  if (time && times[clamped]) time.textContent = `${times[clamped]} · sample`;
   tip.hidden = false;
+  // Follow the hovered point in viewport coordinates, then convert to the
+  // wrap-relative offset the absolutely-positioned tip uses. A stable width
+  // (set in CSS) keeps the measurement and the caret in agreement.
+  const sparkRect = spark.getBoundingClientRect();
+  const wrapRect = wrap?.getBoundingClientRect();
+  const x = ratio ?? clamped / Math.max(1, points.length - 1);
+  const pointerX = (wrapRect?.left ?? sparkRect.left) + x * sparkRect.width;
+  const tipW = tip.offsetWidth;
+  const center = Math.max(tipW / 2 + 6, Math.min(window.innerWidth - tipW / 2 - 6, pointerX));
+  const left = center - (wrapRect?.left ?? 0);
+  tip.style.left = `${left}px`;
+  const caret = Math.max(12, Math.min(tipW - 12, pointerX - (center - tipW / 2)));
+  tip.style.setProperty('--caret-x', `${caret}px`);
 }
 app.addEventListener('pointermove', event => {
   const spark = (event.target as Element).closest?.('svg.spark');
@@ -1231,7 +1252,7 @@ app.addEventListener('pointermove', event => {
   const rect = spark.getBoundingClientRect();
   const points = sparkPoint(spark, 0);
   const ratio = rect.width ? (event.clientX - rect.left) / rect.width : 0;
-  showSparkTip(spark, Math.round(Math.max(0, Math.min(1, ratio)) * (points.length - 1)));
+  showSparkTip(spark, Math.round(Math.max(0, Math.min(1, ratio)) * (points.length - 1)), ratio);
 });
 app.addEventListener('pointerout', event => {
   const spark = (event.target as Element).closest?.('svg.spark');
