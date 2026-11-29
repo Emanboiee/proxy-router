@@ -23,7 +23,9 @@ test('console Top routed sites shows real site logos', async ({page}) => {
   for (const domain of domains) {
     const img = rows.filter({hasText: domain}).locator('img.fav-img');
     await expect(img).toHaveCount(1);
-    await expect(img).toHaveAttribute('src', `/sites/${domain}.png`);
+    const src = await img.getAttribute('src');
+    // C7 auto-detect caches a data URL; the bundled /sites/*.png is the honest fallback.
+    expect(src === `/sites/${domain}.png` || /^data:image\/png;base64,/.test(src ?? '')).toBeTruthy();
     expect(await img.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     await expect(img).toHaveAttribute('alt', '');
   }

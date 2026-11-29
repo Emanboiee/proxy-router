@@ -5,6 +5,7 @@ import {connectionControls, serverInventory} from './server-controls';
 import './tokens.css';
 import './style.css';
 import './console.css';
+import {hydrateConsoleLogos, logoSource} from './console-logos';
 import { LocalController, manageDashboardServer, saveServerPreference, switchDashboardServer, applyEngineAction, applyDashboardProfile, deleteDashboardProfile, deleteDashboardProvider, getCachedLiveStatus, getDashboardState, getLiveStatus, getPreviewStatus, reportNavigationDone, reportPreviewFrame, saveDashboardProfile, saveDashboardProvider, setTrayStatus, states, type Accent, type Connection, type DashboardState, type Density, type FallbackMode, type LayoutPreset, type MotionSpeed, type PreviewState, type Profile, type Provider, type ProviderKind, type RouteMode, type Scheme, type Snapshot, type Status, type TailscaleMode } from './controller';
 import { open as openNativeFile } from '@tauri-apps/plugin-dialog';
 import { isTauri } from '@tauri-apps/api/core';
@@ -295,7 +296,7 @@ function consoleHomePage(): string {
     ['roblox.com', 207], ['static.twitchcdn.net', 96],
   ] as const;
   const maxHits = Math.max(...sites.map(site => site[1]));
-  const siteRows = sites.map(([domain, hits]) => `<li class="row"><span class="fav"><img class="fav-img" src="/sites/${domain}.png" alt="" width="20" height="20"></span><div class="grow"><strong>${domain}</strong><div class="bar"><span style="width:${Math.round(hits / maxHits * 100)}%"></span></div></div><span class="hits mono">${hits.toLocaleString()}</span></li>`).join('');
+  const siteRows = sites.map(([domain, hits]) => `<li class="row"><span class="fav"><img class="fav-img" src="${logoSource(domain)}" data-logo-domain="${domain}" alt="" width="20" height="20"></span><div class="grow"><strong>${domain}</strong><div class="bar"><span style="width:${Math.round(hits / maxHits * 100)}%"></span></div></div><span class="hits mono">${hits.toLocaleString()}</span></li>`).join('');
   const events = [
     ['19:42:08', 'Network check passed'], ['19:38:15', 'Routing mode: safe-list'],
     ['19:31:02', 'Switched to Cloudflare WARP'], ['19:24:47', 'Added opencode.ai'],
@@ -805,6 +806,7 @@ function render(options?: { background?: boolean }): void {
   polishDashboard({page, desktop:isTauri(), snapshot, config:engineConfig, configUnavailable:engineConfigUnavailable, status:livePayload});
   syncWebSelects(app);
   applyTheme();
+  if (snapshot.theme.layout === 'console') hydrateConsoleLogos(main, isTauri());
 }
 
 function resetMainScroll(): void {
