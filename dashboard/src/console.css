@@ -201,7 +201,7 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
 :root[data-layout="console"] .spark-wrap { position: relative; }
 :root[data-layout="console"] .spark-tip {
   position: absolute;
-  top: 8px;
+  bottom: calc(100% + 12px);
   left: 12px;
   display: grid;
   gap: 2px;
@@ -245,6 +245,8 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
 :root[data-layout="console"] .power svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
 :root[data-layout="console"] .power .track { fill: none; stroke: #232326; stroke-width: 6; }
 :root[data-layout="console"] .power .arc { fill: none; stroke: var(--console-accent); stroke-width: 6; stroke-linecap: round; stroke-dasharray: 425 465; }
+:root[data-layout="console"] .console-page[data-state="disconnected"] .power .arc { stroke: var(--console-muted); }
+:root[data-layout="console"] .console-page[data-state="disconnected"] .power .node .power-glyph { stroke: var(--console-muted); }
 :root[data-layout="console"] .power .node { position: absolute; inset: 0; display: grid; place-items: center; }
 :root[data-layout="console"] .power .node .power-glyph { position: relative; width: 42px; height: 42px; fill: none; stroke: var(--console-accent); stroke-width: 2; stroke-linecap: round; transform: none; }
 
