@@ -231,6 +231,7 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
   font: 600 .72rem/1 var(--console-mono);
   color: var(--console-muted);
 }
+:root[data-layout="console"] .list .fav-img { width: 18px; height: 18px; object-fit: contain; }
 :root[data-layout="console"] .list .grow { flex: 1; min-width: 0; }
 :root[data-layout="console"] .list .grow strong { font-size: .86rem; font-weight: 500; }
 :root[data-layout="console"] .list .bar { height: 4px; margin-top: 6px; border-radius: 99px; background: #1d1d20; overflow: hidden; }

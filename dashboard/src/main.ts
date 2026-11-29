@@ -295,7 +295,7 @@ function consoleHomePage(): string {
     ['roblox.com', 207], ['static.twitchcdn.net', 96],
   ] as const;
   const maxHits = Math.max(...sites.map(site => site[1]));
-  const siteRows = sites.map(([domain, hits]) => `<li class="row"><span class="fav">${domain[0]}</span><div class="grow"><strong>${domain}</strong><div class="bar"><span style="width:${Math.round(hits / maxHits * 100)}%"></span></div></div><span class="hits mono">${hits.toLocaleString()}</span></li>`).join('');
+  const siteRows = sites.map(([domain, hits]) => `<li class="row"><span class="fav"><img class="fav-img" src="/sites/${domain}.png" alt="" width="20" height="20"></span><div class="grow"><strong>${domain}</strong><div class="bar"><span style="width:${Math.round(hits / maxHits * 100)}%"></span></div></div><span class="hits mono">${hits.toLocaleString()}</span></li>`).join('');
   const events = [
     ['19:42:08', 'Network check passed'], ['19:38:15', 'Routing mode: safe-list'],
     ['19:31:02', 'Switched to Cloudflare WARP'], ['19:24:47', 'Added opencode.ai'],
