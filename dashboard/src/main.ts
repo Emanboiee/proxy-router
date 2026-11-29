@@ -324,8 +324,11 @@ function consoleHomePage(): string {
       <div class="right-col">
         <div class="card">
           <div class="card-h"><h2>Throughput</h2><div class="legend"><span><i class="direct-dot" aria-hidden="true"></i>Direct</span></div></div>
-          <svg class="spark" viewBox="0 0 300 120" preserveAspectRatio="none" role="img" aria-label="Sample throughput chart"><polyline points="${sparkPoints}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
-          <p class="tput-detail">peak ${max} Mb/s · avg ${avg} Mb/s · latest ${latest} Mb/s · min ${min} Mb/s · ${points.length} pts · sample</p>
+          <div class="spark-wrap">
+            <svg class="spark" viewBox="0 0 300 120" preserveAspectRatio="none" role="img" tabindex="0" data-points="${points.join(',')}" aria-label="Sample throughput chart. Hover or use arrow keys to read values."><polyline points="${sparkPoints}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
+            <div class="spark-tip" hidden><strong class="spark-tip-value" aria-live="polite"></strong><span class="tput-detail">peak ${max} Mb/s · avg ${avg} Mb/s · latest ${latest} Mb/s · min ${min} Mb/s · ${points.length} pts · sample</span></div>
+          </div>
+          <p class="tput-hint">hover the line for values · sample</p>
         </div>
       </div>
     </div>
@@ -1203,6 +1206,65 @@ app.addEventListener('keydown', event => {
     event.preventDefault();
     const option = event.key === 'Home' ? menu.firstElementChild : menu.lastElementChild;
     (option as HTMLElement | null)?.focus();
+  }
+});
+
+// Signal Console throughput: reveal the value at the hovered/focused sample
+// point. Delegated on #app because render() rebuilds main.innerHTML. All values
+// are read from the chart's fixed sample data — no polling or network.
+function sparkPoint(spark: SVGElement, offsetX: number): string[] {
+  return (spark.getAttribute('data-points') ?? '').split(',').filter(Boolean);
+}
+function showSparkTip(spark: SVGElement, index: number): void {
+  const wrap = spark.closest<HTMLElement>('.spark-wrap');
+  const tip = wrap?.querySelector<HTMLElement>('.spark-tip');
+  const value = tip?.querySelector<HTMLElement>('.spark-tip-value');
+  const points = sparkPoint(spark, 0);
+  if (!tip || !value || !points.length) return;
+  const clamped = Math.max(0, Math.min(points.length - 1, index));
+  spark.setAttribute('data-spark-index', String(clamped));
+  value.textContent = `${points[clamped]} Mb/s`;
+  tip.hidden = false;
+}
+app.addEventListener('pointermove', event => {
+  const spark = (event.target as Element).closest?.('svg.spark');
+  if (!(spark instanceof SVGElement)) return;
+  const rect = spark.getBoundingClientRect();
+  const points = sparkPoint(spark, 0);
+  const ratio = rect.width ? (event.clientX - rect.left) / rect.width : 0;
+  showSparkTip(spark, Math.round(Math.max(0, Math.min(1, ratio)) * (points.length - 1)));
+});
+app.addEventListener('pointerout', event => {
+  const spark = (event.target as Element).closest?.('svg.spark');
+  if (!(spark instanceof SVGElement)) return;
+  const tip = spark.closest<HTMLElement>('.spark-wrap')?.querySelector<HTMLElement>('.spark-tip');
+  if (tip) tip.hidden = true;
+});
+app.addEventListener('focusin', event => {
+  const spark = event.target as SVGElement;
+  if (spark instanceof SVGElement && spark.matches?.('svg.spark')) showSparkTip(spark, sparkPoint(spark, 0).length - 1);
+});
+app.addEventListener('focusout', event => {
+  const spark = event.target as SVGElement;
+  if (spark instanceof SVGElement && spark.matches?.('svg.spark')) {
+    const tip = spark.closest<HTMLElement>('.spark-wrap')?.querySelector<HTMLElement>('.spark-tip');
+    if (tip) tip.hidden = true;
+  }
+});
+app.addEventListener('keydown', event => {
+  const spark = event.target as SVGElement;
+  if (!(spark instanceof SVGElement) || !spark.matches?.('svg.spark')) return;
+  const points = sparkPoint(spark, 0);
+  const tip = spark.closest<HTMLElement>('.spark-wrap')?.querySelector<HTMLElement>('.spark-tip');
+  if (!tip) return;
+  const storedIndex = Number(spark.getAttribute('data-spark-index'));
+  const index = Number.isFinite(storedIndex) ? storedIndex : points.length - 1;
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault();
+    showSparkTip(spark, (index < 0 ? points.length - 1 : index) + (event.key === 'ArrowRight' ? 1 : -1));
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    tip.hidden = true;
   }
 });
 document.addEventListener('click', event => {

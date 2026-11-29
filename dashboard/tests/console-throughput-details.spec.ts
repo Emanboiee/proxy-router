@@ -1,8 +1,9 @@
 import {test, expect} from '@playwright/test';
 
 /**
- * C8 — the Throughput card carries cheap, derived sample details (peak,
- * latest, average) with an honesty marker. Everything is computed from the
+ * C8/C10 — the Throughput card carries cheap, derived sample details (peak,
+ * latest, average) with an honesty marker. C10 moved them into a hover/focus
+ * tooltip, so reveal the tip before reading. Everything is computed from the
  * existing fixed sample series: no polling, no new state, no network.
  */
 async function chooseConsole(page: import('@playwright/test').Page): Promise<void> {
@@ -18,7 +19,8 @@ test('console Throughput shows derived sample details without polling', async ({
   await page.goto('/');
   await chooseConsole(page);
 
-  const detail = page.locator('.card').filter({has: page.getByRole('heading', {name: 'Throughput'})}).locator('.tput-detail');
+  const detail = page.locator('.card').filter({has: page.getByRole('heading', {name: 'Throughput'})}).locator('.spark-tip .tput-detail');
+  await page.locator('svg.spark').hover();
   await expect(detail).toBeVisible();
   // Exact derived string from the fixed series, with a unit and more numbers:
   // peak 74, avg 55, latest 60, min 36 Mb/s across 20 points.
@@ -30,6 +32,7 @@ test('console Throughput shows derived sample details without polling', async ({
   await page.locator('#nav a[href="#profiles"]').click();
   await expect(page.locator('.console-title')).toHaveText('Routes');
   await page.locator('#nav a[href="#home"]').click();
+  await page.locator('svg.spark').hover();
   await expect(detail).toHaveText('peak 74 Mb/s · avg 55 Mb/s · latest 60 Mb/s · min 36 Mb/s · 20 pts · sample');
   await page.waitForTimeout(400);
   await expect(detail).toHaveText('peak 74 Mb/s · avg 55 Mb/s · latest 60 Mb/s · min 36 Mb/s · 20 pts · sample');
