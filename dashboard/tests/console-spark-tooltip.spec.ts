@@ -20,8 +20,8 @@ test('console Throughput reveals values on hover and keyboard focus', async ({pa
   await expect(spark).toBeVisible();
   await expect(spark).toHaveAttribute('tabindex', '0');
 
-  // Persistent hint stays honest; the full numbers are hidden until asked for.
-  await expect(page.locator('.tput-hint')).toContainText('sample');
+  // No persistent hint — the full numbers (with 'sample') are hidden until asked for.
+  await expect(page.locator('.tput-hint')).toHaveCount(0);
   await expect(tip).toBeHidden();
 
   // Hover reveals a unit-bearing value plus the derived sample stats.

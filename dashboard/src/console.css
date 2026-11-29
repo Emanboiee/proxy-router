@@ -214,7 +214,6 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
 }
 :root[data-layout="console"] .spark-tip[hidden] { display: none; }
 :root[data-layout="console"] .spark-tip-value { font-size: 1rem; color: var(--console-accent); }
-:root[data-layout="console"] .tput-hint { margin: var(--space-2) 0 0; font-size: .74rem; line-height: 1.4; color: var(--console-muted); }
 :root[data-layout="console"] .tput-detail { margin: var(--space-2) 0 0; font-size: .74rem; line-height: 1.4; color: var(--console-muted); }
 
 :root[data-layout="console"] .power {

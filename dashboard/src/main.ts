@@ -328,7 +328,6 @@ function consoleHomePage(): string {
             <svg class="spark" viewBox="0 0 300 120" preserveAspectRatio="none" role="img" tabindex="0" data-points="${points.join(',')}" aria-label="Sample throughput chart. Hover or use arrow keys to read values."><polyline points="${sparkPoints}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
             <div class="spark-tip" hidden><strong class="spark-tip-value" aria-live="polite"></strong><span class="tput-detail">peak ${max} Mb/s · avg ${avg} Mb/s · latest ${latest} Mb/s · min ${min} Mb/s · ${points.length} pts · sample</span></div>
           </div>
-          <p class="tput-hint">hover the line for values · sample</p>
         </div>
       </div>
     </div>
