@@ -288,6 +288,7 @@ function homePage(): string {
  */
 function consoleHomePage(): string {
   const [title] = statusTitle();
+  const profile = activeProfile();
   const connected = previewState === 'connected';
   const action = connected ? 'disconnect' : 'connect';
   const actionLabel = connected ? 'Disconnect' : 'Connect';
@@ -318,6 +319,7 @@ function consoleHomePage(): string {
   return `<section class="page-section console-page" data-state="${previewState}">
     <div class="console-head">
       <h1 class="console-title" tabindex="-1">${esc(title)}</h1>
+      <div class="console-head-actions"><a class="console-routes-link" href="#profiles">Routes →</a><div class="console-profile-picker" data-profile-picker><button type="button" role="combobox" class="select-trigger" data-profile-trigger aria-label="Select profile" aria-haspopup="listbox" aria-expanded="false" aria-controls="console-profile-options"><span class="select-value">${esc(profile.name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="console-profile-options" role="listbox" aria-label="Profiles" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></div></div>
     </div>
     <div class="grid g-hero">
       <section class="card hero" aria-label="Connection">

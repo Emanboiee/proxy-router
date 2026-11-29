@@ -164,6 +164,13 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
   margin: 0 0 4px;
   color: var(--console-ink);
 }
+:root[data-layout="console"] .console-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; position: relative; z-index: 30; }
+:root[data-layout="console"] .console-head-actions { display: flex; align-items: center; gap: var(--space-3); flex: 0 0 auto; }
+:root[data-layout="console"] .console-routes-link { color: var(--console-accent); font-size: .82rem; text-decoration: none; }
+:root[data-layout="console"] .console-routes-link:hover { text-decoration: underline; }
+:root[data-layout="console"] .console-profile-picker { position: relative; flex: 0 0 auto; }
+:root[data-layout="console"] .console-profile-picker .select-trigger { min-height: 36px; padding: 0 12px; border: 1px solid var(--console-line); border-radius: 8px; background: #0b0d08; color: var(--console-ink); font: inherit; font-size: .82rem; cursor: pointer; display: flex; align-items: center; gap: 8px; }
+:root[data-layout="console"] .console-profile-picker .select-menu { position: absolute; left: auto; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 180px; }
 :root[data-layout="console"] .mono { font-family: var(--console-mono); font-variant-numeric: tabular-nums; }
 
 :root[data-layout="console"] .grid { display: grid; gap: var(--space-3); }
