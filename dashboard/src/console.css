@@ -58,8 +58,8 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
   background-size: 44px 44px;
 }
 
-/* The mascot must stay uncropped at every width, not just desktop. */
-:root[data-layout="console"] .rail-logo { object-fit: contain; }
+/* The console keeps a single brand mark in the breadcrumb; hide the rail copy. */
+:root[data-layout="console"] .rail-logo { display: none; }
 
 @media (min-width: 651px) {
   :root[data-layout="console"] .rail {
@@ -130,17 +130,16 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
 }
 :root[data-layout="console"] .view-heading,
 :root[data-layout="console"] #prototype-badge { display: none; }
-:root[data-layout="console"] .console-crumb { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-:root[data-layout="console"] .crumb-badge {
-  display: inline-grid;
-  place-items: center;
+:root[data-layout="console"] .console-crumb { display: flex; align-items: center; gap: var(--space-2); min-width: 0; text-decoration: none; color: inherit; }
+:root[data-layout="console"] .console-crumb:hover .crumb-text { color: var(--console-accent); }
+:root[data-layout="console"] .crumb-logo {
+  display: block;
   width: 26px;
   height: 26px;
   border-radius: 7px;
-  background: var(--console-accent);
-  color: #0a0a08;
-  font: 700 .72rem/1 var(--console-mono);
-  letter-spacing: .04em;
+  border: 1px solid var(--console-line);
+  object-fit: contain;
+  background: #0b0d08;
 }
 :root[data-layout="console"] .crumb-text { font-size: .82rem; color: var(--console-ink); }
 :root[data-layout="console"] .crumb-sep { color: var(--console-muted); padding: 0 .3rem; }
@@ -231,7 +230,7 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
 :root[data-layout="console"] .power .track { fill: none; stroke: #232326; stroke-width: 6; }
 :root[data-layout="console"] .power .arc { fill: none; stroke: var(--console-accent); stroke-width: 6; stroke-linecap: round; stroke-dasharray: 425 465; }
 :root[data-layout="console"] .power .node { position: absolute; inset: 0; display: grid; place-items: center; }
-:root[data-layout="console"] .power .node img { width: 64px; height: 64px; object-fit: contain; border-radius: 50%; }
+:root[data-layout="console"] .power .node .power-glyph { position: relative; width: 42px; height: 42px; fill: none; stroke: var(--console-accent); stroke-width: 2; stroke-linecap: round; transform: none; }
 
 :root[data-layout="console"] .list, :root[data-layout="console"] .event-log { list-style: none; margin: 0; padding: 0; }
 :root[data-layout="console"] .list .row { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--console-line); }

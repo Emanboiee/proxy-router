@@ -23,10 +23,11 @@ test('console Overview shows the Signal Console identity and keeps real connecti
   // Lime-on-ink frame.
   expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(0, 0, 0)');
 
-  // Breadcrumb: small PR badge + "Proxy Router / Overview", then a mono status line.
+  // Breadcrumb: brand mark (Home link) + "Proxy Router / Overview".
   const crumb = page.locator('.console-crumb');
   await expect(crumb).toBeVisible();
-  await expect(crumb.locator('.crumb-badge')).toHaveText('PR');
+  await expect(crumb).toHaveAttribute('href', '#home');
+  await expect(crumb.locator('.crumb-logo')).toBeVisible();
   await expect(crumb).toContainText('Proxy Router');
   await expect(crumb.locator('#crumb-page')).toHaveText('Overview');
   await expect(page.locator('.console-title')).not.toHaveText('');
