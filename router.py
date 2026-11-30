@@ -7444,6 +7444,8 @@ def main() -> int:
                          "help": "apply a preset by name (built-in or custom; bare --preset applies 'default')"}),
         (("--preset-list",), {"action": "store_true",
                               "help": "list available presets (built-in and custom)"}),
+        (("--preset-list-json",), {"action": "store_true",
+                                   "help": "list available presets as JSON (machine-readable)"}),
         (("--preset-add",), {"metavar": "NAME",
                              "help": "create a custom preset file under presets/"}),
         (("--provider",), {"metavar": "PROVIDER",
@@ -7646,6 +7648,8 @@ def main() -> int:
             forwarded += ["--preset", args.preset]
         if args.preset_list:
             forwarded.append("--preset-list")
+        if args.preset_list_json:
+            forwarded.append("--preset-list-json")
         if args.preset_add:
             forwarded += ["--preset-add", args.preset_add]
         if args.provider:
