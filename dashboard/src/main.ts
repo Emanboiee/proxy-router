@@ -809,8 +809,20 @@ function render(options?: { background?: boolean }): void {
       const openDetails = Array.from(main.querySelectorAll('details')).map(item => item.open);
       const homeMoreOpen = main.querySelector<HTMLDetailsElement>('.home-more-details')?.open ?? false;
       const homeRoutesOpen = main.querySelector<HTMLDetailsElement>('.home-route-details')?.open ?? false;
+      const prevArcStroke = snapshot.theme.layout === 'console'
+        ? (main.querySelector('.power .arc') ? getComputedStyle(main.querySelector('.power .arc')!).stroke : null)
+        : null;
       main.innerHTML = markup;
       renderedPageMarkup = markup;
+      // render() replaces #main wholesale, so CSS transitions on the power ring
+      // never interpolate. Replay the stroke change on the fresh node via WAAPI.
+      if (prevArcStroke && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const newArc = main.querySelector<SVGElement>('.power .arc');
+        if (newArc) {
+          const nextStroke = getComputedStyle(newArc).stroke;
+          if (nextStroke !== prevArcStroke) newArc.animate([{ stroke: prevArcStroke }, { stroke: nextStroke }], { duration: 220, easing: 'ease' });
+        }
+      }
       const homeMore = main.querySelector<HTMLDetailsElement>('.home-more-details');
       if (homeMore) homeMore.open = homeMoreOpen;
       const homeRoutes = main.querySelector<HTMLDetailsElement>('.home-route-details');
@@ -1528,11 +1540,20 @@ async function applyPresetAction(name: string): Promise<void> {
 }
 
 async function routingModeAction(mode: string): Promise<void> {
+  const nextMode = mode as 'safe-list' | 'vpn-list' | 'default';
+  if (!isTauri()) {
+    // Browser preview has no engine; reflect the choice in local state so the
+    // control works and aria-pressed moves. No engine claim is made.
+    routingState = { ...(routingState ?? {}), mode: nextMode };
+    announce(`Routing mode: ${nextMode} (preview)`);
+    render();
+    return;
+  }
   try {
-    routingState = await setRoutingMode(mode as 'safe-list' | 'vpn-list' | 'default');
-    announce(`Routing mode: ${mode}`);
-  } catch (error) {
-    announce(error instanceof Error ? error.message : 'Could not change the routing mode');
+    routingState = await setRoutingMode(nextMode);
+    announce(`Routing mode: ${nextMode}`);
+  } catch {
+    announce('Could not change the routing mode');
   }
   render();
 }

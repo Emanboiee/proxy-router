@@ -156,6 +156,18 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
 
 /* Console Overview: hairline cards, lime accent, mono telemetry, no glows. */
 :root[data-layout="console"] .console-page { animation: none; }
+/* Console motion: deliberate, quiet transitions on the controls that change state.
+   The global prefers-reduced-motion rule in style.css disables all of these. */
+:root[data-layout="console"] .power .arc,
+:root[data-layout="console"] .power .node .power-glyph {
+  transition: stroke 220ms ease;
+}
+:root[data-layout="console"] .spark-tip {
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+:root[data-layout="console"] .card {
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
 :root[data-layout="console"] .console-head { margin-bottom: var(--space-4); }
 :root[data-layout="console"] .console-title {
   font-size: 1.9rem;

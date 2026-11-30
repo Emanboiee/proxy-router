@@ -32,6 +32,8 @@ test('console tooltip sits above the point and the ring reflects connection stat
   // Connect — ring stroke changes to the accent color.
   await page.getByRole('button', {name: 'Connect', exact: true}).click();
   await expect(page.locator('.console-title')).toHaveText('Connected');
+  // The stroke now interpolates over 220ms; wait for it to settle before reading.
+  await page.waitForTimeout(280);
   const connectedStroke = await page.locator('.power .arc').evaluate(el => getComputedStyle(el).stroke);
   expect(connectedStroke).not.toBe(disconnectedStroke);
 
