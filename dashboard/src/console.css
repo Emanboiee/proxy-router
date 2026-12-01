@@ -180,6 +180,14 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
 :root[data-layout="console"] .console-head-actions { display: flex; align-items: center; gap: var(--space-3); flex: 0 0 auto; }
 :root[data-layout="console"] .console-routes-link { color: var(--console-accent); font-size: .82rem; text-decoration: none; }
 :root[data-layout="console"] .console-routes-link:hover { text-decoration: underline; }
+:root[data-layout="console"] .console-profile-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); }
+:root[data-layout="console"] .profile-card { border: 1px solid var(--console-line); border-radius: 10px; padding: var(--space-3); background: #0b0d08; }
+:root[data-layout="console"] .profile-card.selected { border-color: var(--console-accent); }
+:root[data-layout="console"] .profile-card .card-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+:root[data-layout="console"] .profile-card h3 { margin: 0; font-size: 1rem; font-weight: 600; }
+:root[data-layout="console"] .profile-card .profile-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: var(--space-2) 0; }
+:root[data-layout="console"] .profile-card .profile-meta span { font-size: .72rem; color: var(--console-muted); border: 1px solid var(--console-line); border-radius: 99px; padding: 2px 8px; }
+:root[data-layout="console"] .profile-card .profile-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 :root[data-layout="console"] .console-profile-picker { position: relative; flex: 0 0 auto; }
 :root[data-layout="console"] .console-profile-picker .select-trigger { min-height: 36px; padding: 0 12px; border: 1px solid var(--console-line); border-radius: 8px; background: #0b0d08; color: var(--console-ink); font: inherit; font-size: .82rem; cursor: pointer; display: flex; align-items: center; gap: 8px; }
 :root[data-layout="console"] .console-profile-picker .select-menu { position: absolute; left: auto; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 180px; }
@@ -438,6 +446,19 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
   border: 1px solid var(--console-line);
   border-radius: 14px;
 }
+/* Profile editor is a global dialog outside #main, so bind console tokens on it directly. */
+:root[data-layout="console"] #profile-dialog .editor-dialog,
+:root[data-layout="console"] #profile-dialog .editor {
+  --accent: #d4ff62;
+  --surface: var(--console-card, #0c0c0d);
+  --line: var(--console-line);
+  --ink: var(--console-ink);
+  --muted: var(--console-muted);
+  --raised: var(--console-card, #0c0c0d);
+  --raised-2: #141414;
+  border-radius: 14px;
+}
+:root[data-layout="console"] #profile-dialog .editor { background: var(--console-card, #0c0c0d); color: var(--console-ink); }
 :root[data-layout="console"] .console-page .section-heading h1 { display: none; }
 :root[data-layout="console"] .console-page .page-section { margin: 0; }
 :root[data-layout="console"] .console-page .panel {

@@ -392,6 +392,12 @@ function consoleRoutesPage(): string {
       <ul class="list console-route-rows">${rowsMarkup}</ul>
       <div class="console-foot"><span>${live ? 'ENGINE ROUTES · FROM ROUTER.JSON' : 'LOCAL PROFILE · SELECTIVE ROUTING'}</span></div>
     </section>
+    <section class="card"><div class="card-h"><h2>Profiles</h2><button type="button" class="btn primary" data-action="new-profile">Create profile</button></div>
+      <div class="console-profile-cards">${snapshot.profiles.map(profile => {
+        const active = profile.id === snapshot.activeProfileId;
+        return `<article class="profile-card${active ? ' selected' : ''}"><div class="card-h"><h3>${esc(profile.name)}</h3>${active ? '<span class="badge">Active</span>' : ''}</div><p class="console-row-note">${esc(profile.description || 'No description yet.')}</p><div class="profile-meta"><span>${profile.routeMode === 'full' ? 'Full tunnel' : profile.routeMode === 'direct' ? 'Direct' : `${profile.domains.length} routed sites`}</span><span>${esc(profile.presetRoutes?.length ? 'Preset connection' : snapshot.providers.find(p => p.id === profile.providerId)?.name ?? 'Direct connection')}</span></div><div class="profile-actions">${active ? '' : `<button type="button" class="btn sm" data-action="select-profile" data-profile="${esc(profile.id)}">Use</button>`}<button type="button" class="btn sm" data-action="edit-profile" data-profile="${esc(profile.id)}">Edit</button>${profile.presetName ? '' : `<button type="button" class="btn sm danger" data-action="delete-profile" data-profile="${esc(profile.id)}">Delete</button>`}</div></article>`;
+      }).join('')}</div>
+    </section>
   </section>`;
 }
 
@@ -545,7 +551,7 @@ warp-cli proxy port 40000
 warp-cli connect</pre><p class="field-note">To see an existing port, run <code>warp-cli settings</code>. A new Cloudflare WARP connection uses the provider ID <code>cloudflare</code> when available, matching school presets.</p></details></div>` : '<div class="wide provider-fields" data-provider-fields="tailscale" hidden><label>Tailscale exit node<input name="tailscaleExitNode" maxlength="255" placeholder="e.g. my-linux-box or 100.x.y.z"></label><p class="field-note">Use the machine name or Tailscale IP of the Linux box advertising the exit node. Tailscale must be running on both devices.</p></div><div class="wide provider-fields" data-provider-fields="socks5" hidden><div class="form-grid"><label>SOCKS5 host<input name="socksHost" maxlength="255" placeholder="127.0.0.1"></label><label>Port<input name="socksPort" type="number" min="1" max="65535" placeholder="10473"></label></div><p class="field-note">For Windscribe, enter the IP and port shown under Proxy Gateway while Windscribe is connected.</p></div>'}</div>${provider && (provider.connection?.kind === 'wireguard' || ['proton', 'wireguard', 'custom'].includes(provider.kind)) && !importingProviderServer ? providerServerPool(provider) : ''}<div class="form-actions"><button type="submit" class="primary">${provider ? importingProviderServer ? 'Add server' : 'Save connection' : fromProfile ? 'Add connection' : 'Add provider'}</button></div></form>`;
 }
 function syncProfileDialog(): void {
-  const shouldOpen = page === 'Profiles' && editingProfileId !== undefined && !addingProviderFromProfile;
+  const shouldOpen = editingProfileId !== undefined && !addingProviderFromProfile;
   if (!shouldOpen) {
     const wasOpen = profileDialog.open;
     if (profileDialog.open) profileDialog.close('sync');
