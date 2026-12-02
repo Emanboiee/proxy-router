@@ -1,0 +1,27 @@
+import {test, expect} from '@playwright/test';
+
+/** Full design council R2 — the power ring colour change must actually animate, not snap. */
+async function chooseConsole(page: import('@playwright/test').Page): Promise<void> {
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.goto('/');
+  await page.getByRole('link', {name: 'Appearance', exact: true}).click();
+  await page.getByRole('button', {name: /^Console/}).click();
+  await expect(page.locator('html')).toHaveAttribute('data-layout', 'console');
+  await page.locator('#nav a[href="#home"]').click();
+  await expect(page.locator('.console-title')).toBeVisible();
+}
+
+test('power ring stroke changes through a running animation', async ({page}) => {
+  await chooseConsole(page);
+  const before = await page.locator('.power .arc').evaluate(el => getComputedStyle(el).stroke);
+
+  // Click without waiting for the post-action render to settle.
+  await page.locator('.power').click({noWaitAfter: true});
+  const running = await page.locator('.power .arc').evaluate(el => (el as Element).getAnimations().length);
+  // A genuine transition starts at the old colour and interpolates to the new one.
+  expect(running).toBeGreaterThan(0);
+  await expect(page.getByRole('heading', {name: 'Connected'})).toBeVisible();
+  await page.waitForTimeout(280);
+  const after = await page.locator('.power .arc').evaluate(el => getComputedStyle(el).stroke);
+  expect(before).not.toBe(after);
+});
