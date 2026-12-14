@@ -18,10 +18,12 @@ import socket
 import sys
 from pathlib import Path
 
-# tools/ sits one level below the repo root; make the shared leaf safety
-# module importable when this file runs as a script (python tools/ipv6_proxy.py).
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import net_safety  # noqa: E402 - path bootstrap must run before the import
+if __name__ == "__main__":
+    # tools/ sits one level below the repo root; make the shared leaf safety
+    # module importable when this file runs as a script. Imports (tests load
+    # this module by path) must not mutate sys.path.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import net_safety  # noqa: E402 - the script bootstrap above must run first
 
 # Legacy IPv4 spellings (``127.1``, ``2130706433``, ``0x7f000001``,
 # ``0177.0.0.1``) are accepted by the OS resolver but rejected by
@@ -63,16 +65,44 @@ def parse_target(target: str) -> tuple[str, int]:
     return host, port
 
 
-def _allowlisted(host: str) -> bool:
-    """True when ``host`` matches an entry of IPV6_PROXY_ALLOW (suffix-aware)."""
+def _allowlist_entries() -> list[str]:
+    """Normalized entries of IPV6_PROXY_ALLOW (empty when unset)."""
     raw = os.environ.get(ALLOW_ENV, "").strip()
     if not raw:
-        return False
-    for entry in raw.split(","):
-        entry = entry.strip().lower().rstrip(".")
-        if entry and (host == entry or host.endswith("." + entry)):
-            return True
-    return False
+        return []
+    return [entry.strip().lower().rstrip(".")
+            for entry in raw.split(",") if entry.strip()]
+
+
+def _allowlist_configured() -> bool:
+    return bool(os.environ.get(ALLOW_ENV, "").strip())
+
+
+def _as_network(entry: str):
+    """Parse an allowlist entry as an IP/CIDR opt-in; None for hostnames."""
+    try:
+        return ipaddress.ip_network(entry, strict=False)
+    except ValueError:
+        return None
+
+
+def _allowlist_kind(host: str, literal: str | None) -> str | None:
+    """Match ``host`` against IPV6_PROXY_ALLOW.
+
+    Returns ``"address"`` for an explicit IP/CIDR entry covering ``literal``
+    (a deliberate opt-in that may permit private destinations), ``"name"``
+    for a hostname suffix match (scope only, never a private-address bypass),
+    or None when unlisted.
+    """
+    for entry in _allowlist_entries():
+        network = _as_network(entry)
+        if network is not None:
+            if literal is not None and ipaddress.ip_address(literal) in network:
+                return "address"
+            continue
+        if host == entry or host.endswith("." + entry):
+            return "name"
+    return None
 
 
 def _literal_address(host: str) -> str | None:
@@ -87,17 +117,54 @@ def _literal_address(host: str) -> str | None:
         pass
     try:
         return socket.inet_ntoa(socket.inet_aton(host))
-    except OSError:
+    except (OSError, UnicodeError):
         return None
 
 
 def _resolved_addresses(host: str) -> list[str]:
-    """Best-effort DNS resolution; empty list when the name does not resolve."""
+    """Best-effort DNS resolution; empty list when the name does not resolve.
+
+    Malformed IDNA labels surface as UnicodeError from the resolver; that is
+    just another resolution failure here, and the gate then denies.
+    """
     try:
-        return [str(info[4][0]).strip("[]")
-                for info in socket.getaddrinfo(host, None)]
-    except OSError:
+        infos = socket.getaddrinfo(host, None)
+    except (OSError, UnicodeError):
         return []
+    addresses: list[str] = []
+    for info in infos:
+        address = str(info[4][0]).strip("[]")
+        if address not in addresses:
+            addresses.append(address)
+    return addresses
+
+
+def _validated_addresses(host: str) -> list[str] | None:
+    """Policy core: addresses that are safe to dial for ``host``.
+
+    Returns a list for an allowed destination and None when denied. The
+    allowlist only scopes names: an allowlisted hostname is still resolved
+    and rejected when any answer is private, because the name is attacker-
+    controlled and can be rebound. Only an explicit IP/CIDR allowlist entry
+    opts a destination into private ranges.
+    """
+    host = host.lower().rstrip(".")
+    literal = _literal_address(host)
+    kind = _allowlist_kind(host, literal)
+    if _allowlist_configured() and kind is None:
+        return None  # allowlist configured: unlisted destinations are denied
+    if host == "localhost" or host in net_safety.METADATA_HOSTNAMES:
+        return None
+    if kind == "address":
+        return [literal] if literal is not None else None
+    if literal is not None:
+        return None if net_safety.addr_is_private(literal) else [literal]
+    addresses = _resolved_addresses(host)
+    if not addresses:
+        return None  # fail closed: no answer means no destination to trust
+    if any(net_safety.addr_is_private(address) for address in addresses):
+        return None
+    return addresses
 
 
 def is_allowed(host: str) -> bool:
@@ -106,24 +173,31 @@ def is_allowed(host: str) -> bool:
     Default-deny loopback, private, link-local, reserved and cloud-metadata
     targets; ``IPV6_PROXY_ALLOW`` is the explicit allowlist (and, when set,
     the only way in). Hostnames are denied when ANY resolved address is
-    private, so a name cannot smuggle a LAN/metadata destination past the
-    gate.
+    private or when resolution fails, so a name cannot smuggle a LAN/metadata
+    destination past the gate.
     """
-    host = host.lower().rstrip(".")
-    if _allowlisted(host):
-        return True
-    if os.environ.get(ALLOW_ENV, "").strip():
-        return False  # allowlist configured: unlisted destinations are denied
-    if host == "localhost" or host in net_safety.METADATA_HOSTNAMES:
-        return False
-    literal = _literal_address(host)
-    if literal is not None:
-        return not net_safety.addr_is_private(literal)
-    addresses = _resolved_addresses(host)
-    if not addresses:
-        # Unresolvable: no destination to protect, and the dial will fail.
-        return True
-    return not any(net_safety.addr_is_private(address) for address in addresses)
+    return _validated_addresses(host) is not None
+
+
+def resolve_target(host: str, port: int) -> list[tuple] | None:
+    """Resolve once and return only validated dial targets.
+
+    Checking a name and then dialing it again is a DNS-rebinding window, so
+    this resolves once, validates every answer, and hands the exact
+    sockaddrs to ``_dial``. None means the destination is denied.
+    """
+    addresses = _validated_addresses(host)
+    if addresses is None:
+        return None
+    targets = []
+    for address in addresses:
+        if ":" in address:
+            targets.append((socket.AF_INET6, socket.SOCK_STREAM, 0, "",
+                            (address, port, 0, 0)))
+        else:
+            targets.append((socket.AF_INET, socket.SOCK_STREAM, 0, "",
+                            (address, port)))
+    return targets
 
 
 class Ipv6ConnectHandler(BaseHTTPRequestHandler):
@@ -132,22 +206,19 @@ class Ipv6ConnectHandler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # keep stdout quiet
         pass
 
-    def _dial(self, host: str, port: int) -> socket.socket | None:
-        """Connect to host:port preferring IPv6 (zen quota is per-IP; the
-        IPv4 lane is burned). Falls back to IPv4 only when no AAAA exists."""
-        try:
-            infos = socket.getaddrinfo(host, port, socket.AF_UNSPEC,
-                                       socket.SOCK_STREAM)
-        except OSError:
-            return None
-        v6 = [i for i in infos if i[0] == socket.AF_INET6]
-        candidates = v6 + [i for i in infos if i[0] == socket.AF_INET]
-        for family, stype, proto, _, addr in candidates:
+    def _dial(self, targets: list[tuple]) -> socket.socket | None:
+        """Connect to pre-validated targets, IPv6 first (zen quota is per-IP;
+        the IPv4 lane is burned). Never resolves again, and re-checks the
+        connected peer so a socket cannot land on a private address."""
+        for family, stype, proto, _, addr in targets:
             sock = None
             try:
                 sock = socket.socket(family, stype, proto)
                 sock.settimeout(10)
                 sock.connect(addr)
+                if net_safety.addr_is_private(sock.getpeername()[0]):
+                    sock.close()
+                    continue
                 sock.settimeout(None)
                 return sock
             except OSError:
@@ -176,10 +247,11 @@ class Ipv6ConnectHandler(BaseHTTPRequestHandler):
         except ValueError:
             self.send_error(400)
             return
-        if not is_allowed(host):
+        targets = resolve_target(host, port)
+        if targets is None:
             self.send_error(403)
             return
-        upstream = self._dial(host, port)
+        upstream = self._dial(targets)
         if upstream is None:
             self.send_error(502)
             return
