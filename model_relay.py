@@ -21,21 +21,35 @@ HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authoriz
 MAX_BODY = 32 * 1024 * 1024
 
 
-def route_provider(namespace: dict, host: str) -> str | None:
-    """Return the enabled route provider responsible for ``host``."""
+def route_decision(namespace: dict, host: str) -> dict:
+    """Attribute ``host`` exactly as real traffic is routed.
+
+    Returns ``provider`` (the primary route provider or ``None``), the winning
+    ``route``/``domain`` when a rule matched, a machine-readable ``reason``, and
+    ``overlaps``: every later matching rule in the same effective order, with
+    ``available`` recording whether that route's provider could serve traffic.
+    Diagnostics call this instead of re-deriving attribution, so they cannot
+    disagree with the proxy.
+    """
     router = SimpleNamespace(**namespace)
+    host = str(host or "").strip().lower().rstrip(".")
     routing = router.routing_state()
+
+    def decision(provider, *, reason, route=None, domain=None, overlaps=()):
+        return {"provider": provider, "route": route, "domain": domain,
+                "reason": reason, "overlaps": list(overlaps)}
+
     if routing["mode"] == "safe-list" and any(
         router._response_host_matches(host, d) for d in routing["direct_domains"]
     ):
-        return None
+        return decision(None, reason="direct-domain")
     public_dns = router._vpn.get("public_dns")
     private = public_dns.get("private_domains", ["local", "ts.net"]) if public_dns else []
     if public_dns and "." not in host.rstrip("."):
-        return None
+        return decision(None, reason="bypass")
     bypass = list(private) + (router._TAILSCALE_DOMAINS if router._vpn.get("tailscale_bypass") else [])
     if any(router._response_host_matches(host, d) for d in bypass):
-        return None
+        return decision(None, reason="bypass")
     if router._vpn.get("tailscale_bypass"):
         try:
             address = ipaddress.ip_address(host)
@@ -43,7 +57,7 @@ def route_provider(namespace: dict, host: str) -> str | None:
             pass
         else:
             if any(address in ipaddress.ip_network(cidr) for cidr in router._TAILSCALE_CIDRS):
-                return None
+                return decision(None, reason="bypass")
     routes = router._routes_with_autodetected_domains(router._routes)
     selected = {n: p for n in router._providers if not router.is_proxy_provider(n)
                 and not router.active_fallback(n) and (p := router._usable_profile(n)) is not None}
@@ -55,18 +69,33 @@ def route_provider(namespace: dict, host: str) -> str | None:
 
     if routing.get("health_order") and selected:
         routes = router._routes_by_health_order(routes, selected)
+    matches: list[dict] = []
     for route in routes:
         provider = route.get("provider")
-        if not isinstance(provider, str) or not available(provider):
+        if not isinstance(provider, str):
             continue
         domains = route.get("domains", [])
         if routing["mode"] == "vpn-list":
             domains = router._vpn_list_intersection(domains, router._effective_vpn_domains(routing))
         for domain in domains:
             if router._response_host_matches(host, domain):
-                return provider
+                matches.append({"route": route, "domain": domain, "provider": provider,
+                                "available": available(provider)})
+                break
+    for index, match in enumerate(matches):
+        if match["available"]:
+            return decision(match["provider"], reason="matched",
+                            route=match["route"], domain=match["domain"],
+                            overlaps=matches[index + 1:])
     default = routing["default_provider"]
-    return default if routing["mode"] == "safe-list" and available(default) else None
+    if routing["mode"] == "safe-list" and available(default):
+        return decision(default, reason="default", overlaps=matches)
+    return decision(None, reason="no-rule", overlaps=matches)
+
+
+def route_provider(namespace: dict, host: str) -> str | None:
+    """Return the enabled route provider responsible for ``host``."""
+    return route_decision(namespace, host)["provider"]
 
 
 class RouterRecovery:

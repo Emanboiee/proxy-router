@@ -74,6 +74,76 @@ def extract_related_hosts(document: str, roots: Iterable[str], *,
     return sorted(found)
 
 
+_REQUEST_SCHEMES = {"http", "https", "ws", "wss"}
+
+
+def _request_url(request: object) -> str | None:
+    if isinstance(request, str):
+        return request
+    if isinstance(request, dict):
+        for key in ("url", "request_url", "host"):
+            value = request.get(key)
+            if isinstance(value, str) and value.strip():
+                return value if "://" in value else "https://" + value
+    return None
+
+
+def classify_requested_hosts(requests: Iterable[object], roots: Iterable[str], *,
+                             extra_roots: Iterable[str] = (),
+                             learned: Iterable[str] = ()) -> dict:
+    """Split captured browser network requests into covered and uncovered hosts.
+
+    ``requests`` accepts URLs or request mappings with a ``url`` (or ``host``)
+    key, the shape a browser request log emits; http(s) and ws(s) are evidence,
+    everything else is ignored. A host is ``covered`` when it sits under a
+    trusted route root, an explicit cross-origin root, or an active learned
+    host. ``uncovered`` hosts are reported, never added: one page loading a
+    shared CDN is not proof that every tenant of that CDN belongs to the page.
+    The result describes this captured workflow only, not universal detection.
+    """
+    def normalized(values: Iterable[str]) -> list[str]:
+        result = []
+        for value in values or ():
+            host = normalize_host(value)
+            if host is not None:
+                result.append(host)
+        return sorted(set(result))
+
+    trusted = normalized(roots)
+    explicit = normalized(extra_roots)
+    learned_hosts = normalized(learned)
+    covered: dict[str, str] = {}
+    uncovered: set[str] = set()
+    ignored: set[str] = set()
+    for request in requests or ():
+        url = _request_url(request)
+        if url is None:
+            continue
+        try:
+            parts = urllib.parse.urlsplit(url if "://" in url else "https://" + url)
+            host = normalize_host(parts.hostname)
+        except ValueError:
+            host = None
+        if host is None or parts.scheme.lower() not in _REQUEST_SCHEMES:
+            if host is not None:
+                ignored.add(host)
+            continue
+        if any(host_matches_root(host, root) for root in trusted):
+            covered.setdefault(host, "root")
+        elif any(host_matches_root(host, root) for root in explicit):
+            covered.setdefault(host, "extra-root")
+        elif any(host_matches_root(host, root) for root in learned_hosts):
+            covered.setdefault(host, "learned")
+        else:
+            uncovered.add(host)
+    return {
+        "covered": [{"host": host, "reason": reason}
+                    for host, reason in sorted(covered.items())],
+        "uncovered": sorted(uncovered),
+        "ignored": sorted(ignored),
+    }
+
+
 def merge_state(state: object, hosts: Iterable[str], *, now: int | None = None,
                 ttl_seconds: int = 1800) -> tuple[dict, bool]:
     """Merge hosts into an expiry-based state record and prune expired entries."""

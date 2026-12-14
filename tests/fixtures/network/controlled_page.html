@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Controlled dependency page</title></head>
+<body>
+<!--
+  Deliberately static fixture: the requests below happen only from script, so a
+  homepage/robots HTTP check would never see them. tests/fixtures/network/
+  controlled_page.requests.json is the browser network capture for this page.
+-->
+<main id="app">loading</main>
+<script>
+  // Same-origin API and media streams (covered by the example.com route root).
+  fetch("https://api.example.com/v1/session").then(r => r.json());
+  const media = new MediaSource();
+  document.querySelector("#app").append(document.createElement("video")).src =
+    "https://media.example.com/video/manifest.m3u8";
+  // Live feed over WebSocket: not an HTTP asset, but still a routed host.
+  const feed = new WebSocket("wss://socket.example.com/feed");
+  // Shared CDN: this page uses it, but the CDN serves unrelated tenants too.
+  const script = document.createElement("script");
+  script.src = "https://shared-cdn.example.net/widget.js";
+  document.head.append(script);
+  // A host unrelated to any configured root.
+  navigator.sendBeacon("https://telemetry.unrelated.invalid/beacon", "ok");
+</script>
+</body>
+</html>
