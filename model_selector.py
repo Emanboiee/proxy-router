@@ -10,6 +10,10 @@ import urllib.request
 
 TAG = "model-egress"
 
+# Ports already owned by the proxy stack: the engine proxy, the sing-box Clash
+# API, and the codex gateway listener. The selector control API must avoid them.
+RESERVED_PORTS = (2082, 8090, 8091)
+
 
 def settings(vpn, providers, proxy_port):
     value = vpn.get("model_selector")
@@ -30,7 +34,7 @@ def settings(vpn, providers, proxy_port):
                    or not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+', domain)
                    for domain in domains)):
         raise ValueError("model_selector.domains needs explicit domain names")
-    if type(port) is not int or not 1 <= port <= 65535 or port in (proxy_port, 2082, 8090):
+    if type(port) is not int or not 1 <= port <= 65535 or port in (proxy_port, *RESERVED_PORTS):
         raise ValueError("model_selector.control_port must be a separate private control port")
     if type(cooldown) is not int or not 1 <= cooldown <= 86400:
         raise ValueError("model_selector.cooldown_seconds must be 1..86400")
@@ -74,8 +78,9 @@ def apply(config, options, credential):
     if existing and existing != api:
         raise ValueError("model selector conflicts with the existing Clash API configuration")
     config.setdefault('experimental', {})['clash_api'] = api
-    config['outbounds'].append({"type": "selector", "tag": TAG, "outbounds": members,
-                                "default": members[0], "interrupt_exist_connections": False})
+    config.setdefault('outbounds', []).append(
+        {"type": "selector", "tag": TAG, "outbounds": members,
+         "default": members[0], "interrupt_exist_connections": False})
     config['route']['rules'].insert(0, {"domain_suffix": options['domains'], "outbound": TAG})
     return config
 

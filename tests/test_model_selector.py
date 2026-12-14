@@ -21,7 +21,7 @@ def options(**kwargs):
     ('providers', ['one', 'one']), ('providers', ['one', 'missing']),
     ('domains', ['bad..example']), ('domains', ['-bad.example']),
     ('domains', ['*.example']), ('control_port', 2080),
-    ('control_port', True), ('cooldown_seconds', 0),
+    ('control_port', 8091), ('control_port', True), ('cooldown_seconds', 0),
 ])
 def test_invalid_settings(field, value):
     config = {'providers': ['one', 'two'], 'domains': ['models.example']}
@@ -43,6 +43,16 @@ def test_apply_preserves_exits_and_normal_routes():
     assert config['experimental']['clash_api']['external_controller'] == '127.0.0.1:2084'
     assert selector.matches(options(), 'Sub.Models.Example.')
     assert not selector.matches(options(), 'othermodels.example')
+
+
+def test_apply_creates_outbounds_when_absent():
+    config = {'endpoints': [{'type': 'wireguard', 'tag': 'one'},
+                            {'type': 'wireguard', 'tag': 'two'}],
+              'route': {'rules': []}}
+    selector.apply(config, options(), 'x' * 43)
+    assert config['outbounds'] == [{
+        'type': 'selector', 'tag': selector.TAG, 'outbounds': ['one', 'two'],
+        'default': 'one', 'interrupt_exist_connections': False}]
 
 
 def test_insufficient_loaded_exits_refuses_without_mutation():
