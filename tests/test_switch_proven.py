@@ -52,6 +52,8 @@ class SwitchProvenTests(unittest.TestCase):
         router._egress_settings = {**router.DEFAULT_EGRESS_SETTINGS, "probe_settle_seconds": 0}
         self.p_listener = mock.patch.object(router, "listener_up", return_value=True)
         self.mock_listener = self.p_listener.start()
+        self.p_dns = mock.patch.object(router, "_bounded_getaddrinfo", return_value=["203.0.113.7"])
+        self.p_dns.start()
         self.p_alive = mock.patch.object(router, "engine_alive", return_value=True)
         self.p_alive.start()
         self.p_wait = mock.patch.object(router, "wait_engine", return_value=True)
@@ -81,6 +83,7 @@ class SwitchProvenTests(unittest.TestCase):
         self.p_wait.stop()
         self.p_alive.stop()
         self.p_listener.stop()
+        self.p_dns.stop()
         router._egress_settings = {}
         self._tmp.cleanup()
 
