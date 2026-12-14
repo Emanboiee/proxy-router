@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from model_relay import ModelRelay, RouterRecovery
+from model_relay import ModelRelay, RouterRecovery, read_prefix
 from tests.test_proxy_provider import load_router, proxy_config, write_conf
 
 pytestmark = [pytest.mark.enable_socket, pytest.mark.allow_hosts(['127.0.0.1'])]
@@ -80,6 +80,7 @@ def relay_path():
         conn.request('POST', '/v1/chat/completions', payload, headers)
         response = conn.getresponse()
         result = response.status, response.read(), response.getheader('X-Proxy-Router-Retries')
+        request.last_content_type = response.getheader('Content-Type')
         conn.close()
         return result
 
@@ -154,6 +155,51 @@ def test_fragmented_json_limit_preamble_is_detected(relay_path, monkeypatch):
     assert request() == (200, body, '1')
     assert recovery.switches == 1
     assert attempts[0] == attempts[1]
+
+
+def test_large_unterminated_sse_event_streams_within_time_bound(relay_path):
+    """#307: a huge unterminated event streams instead of being rescanned per read."""
+    request, statuses, _, _, _ = relay_path
+    payload = b'data: {"choices":[{"delta":{"content":"' + b"x" * (24 * 1024 * 1024)
+    statuses.append((200, payload))
+    started = time.monotonic()
+    assert request()[:2] == (200, payload)
+    assert time.monotonic() - started < 5
+
+
+def test_whitespace_preamble_scan_work_is_linear():
+    """#307: each read scans only new bytes, never the whole buffered prefix."""
+    class Counting(bytes):
+        examined = 0
+
+        def strip(self, *args):
+            type(self).examined += len(self)
+            return super().strip(*args)
+
+    class Trickle:
+        def __init__(self, total):
+            self.left = total
+
+        def read1(self, size=-1):
+            if not self.left:
+                return b""
+            self.left -= 1
+            return Counting(b" ")
+
+    total = 32 * 1024
+    assert read_prefix(Trickle(total)) == b" " * total
+    assert Counting.examined <= 2 * total
+
+
+def test_json_error_body_under_sse_content_type_stays_valid_json(relay_path):
+    """#326: a JSON error body is never handed to the client as SSE framing."""
+    request, statuses, _, recovery, _ = relay_path
+    recovery.available = False
+    statuses.append((200, b'{"error":{"type":"FreeUsageLimitError"}}'))
+    status, body, _ = request()
+    assert status == 429
+    assert json.loads(body) == {"error": {"type": "FreeUsageLimitError"}}
+    assert request.last_content_type == 'application/json'
 
 
 def setup_router(tmp_path, monkeypatch):
