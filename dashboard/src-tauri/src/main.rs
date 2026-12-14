@@ -91,10 +91,15 @@ struct LiveReading {
 #[derive(Default)]
 struct LiveStatus {
     reading: Mutex<LiveReading>,
-    /// Last published engine state (`None` before the first reading), so a
+    /// Last *fast-path* engine state (`None` before the first reading), so a
     /// fast down reading can be re-verified through the full status without
     /// probing on every poll.
-    last_seen_up: Mutex<Option<bool>>,
+    ///
+    /// Deliberately the fast reading, never the full recheck result: a
+    /// helper-managed TUN engine is invisible to `--fast`, so recording the
+    /// full "up" would keep this `Some(true)` forever and re-run the expensive
+    /// probe on every later fast-down poll. Each down streak pays it once.
+    last_fast_seen_up: Mutex<Option<bool>>,
 }
 
 impl LiveStatus {
@@ -115,20 +120,24 @@ impl LiveStatus {
     /// A poisoned lock reads as "unknown", which re-verifies rather than
     /// silently trusting a fast-only down reading.
     fn should_recheck(&self, fast: &Result<Value, String>) -> bool {
-        let last_seen_up = self.last_seen_up.lock().ok().and_then(|seen| *seen);
+        let last_fast_seen_up = self.last_fast_seen_up.lock().ok().and_then(|seen| *seen);
         match fast {
-            Ok(status) => controller::needs_full_recheck(status, last_seen_up),
-            Err(_) => last_seen_up != Some(false),
+            Ok(status) => controller::needs_full_recheck(status, last_fast_seen_up),
+            Err(_) => last_fast_seen_up != Some(false),
         }
     }
 
-    /// Remember the engine state of the reading that was actually published.
-    fn note_published(&self, result: &Result<Value, String>) {
-        let up = match result {
+    /// Remember the engine state of the *fast* reading that drove the decision.
+    ///
+    /// The full recheck result is intentionally not recorded: it may be "up"
+    /// for a helper-managed TUN engine that `--fast` can never see, which would
+    /// otherwise keep the down streak alive and re-probe on every poll.
+    fn note_fast(&self, fast: &Result<Value, String>) {
+        let up = match fast {
             Ok(status) => controller::seen_up(status),
             Err(_) => false,
         };
-        if let Ok(mut seen) = self.last_seen_up.lock() {
+        if let Ok(mut seen) = self.last_fast_seen_up.lock() {
             *seen = Some(up);
         }
     }
@@ -241,9 +250,15 @@ fn refresh_live_status<R: Runtime>(
         // --fast skips the elevation/launchd probes, so a helper-managed TUN
         // engine looks down. Re-verify down transitions through the full
         // status (the Python tray does the same) instead of probing every poll.
+        // The streak is tracked from the fast reading, so a recheck that finds
+        // a helper-managed engine does not schedule another one.
         let recheck = app
             .try_state::<LiveStatus>()
-            .map(|live| live.should_recheck(&fast))
+            .map(|live| {
+                let recheck = live.should_recheck(&fast);
+                live.note_fast(&fast);
+                recheck
+            })
             .unwrap_or(false);
         if recheck {
             controller::live_status(&root)
@@ -251,9 +266,6 @@ fn refresh_live_status<R: Runtime>(
             fast
         }
     };
-    if let Some(live) = app.try_state::<LiveStatus>() {
-        live.note_published(&result);
-    }
     let state = controller::state_for_result(&result).to_string();
     let (payload, detail) = match result {
         Ok(value) => (Some(value), None),
@@ -358,7 +370,10 @@ fn action_args(action: &str, payload: Option<&Value>) -> Result<Vec<String>, Str
     }
 }
 
-#[tauri::command]
+// `(async)` keeps the invoke signature the frontend already uses, but runs the
+// blocking controller spawn and the post-mutation full-status refresh off the
+// main thread so the window never freezes.
+#[tauri::command(async)]
 fn run_router_action<R: Runtime>(app: AppHandle<R>, action: String) -> Result<String, String> {
     let payload = app
         .try_state::<LiveStatus>()
@@ -381,7 +396,7 @@ const ALLOWED_PRESETS: [&str; 4] = ["opencode", "school-warp", "roblox", "defaul
 ///
 /// Profile switches in the window used to be browser-local only, so the tray
 /// kept reporting the old real state and the UI looked like it "reverted".
-#[tauri::command]
+#[tauri::command(async)]
 fn apply_preset(app: AppHandle, name: String) -> Result<String, String> {
     if !ALLOWED_PRESETS.contains(&name.as_str()) {
         return Err(format!("unsupported preset: {name}"));
@@ -420,7 +435,7 @@ fn select_ruleset_args(name: &str) -> Vec<String> {
 
 /// Apply a destination ruleset for selective TUN. This chooses which sites and
 /// services use the tunnel - destination-based routing, not per-app routing.
-#[tauri::command]
+#[tauri::command(async)]
 fn select_ruleset(app: AppHandle, name: String) -> Result<String, String> {
     let root = controller::router_root();
     let listing = controller::json_command(&root, &["vpn", "rulesets"])?;
@@ -873,7 +888,7 @@ fn save_server_preference(provider_id: String, server: String) -> Result<Value, 
     dashboard_json(&["dashboard", "server-preference", "--id", &provider_id, "--server", &server])
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn switch_dashboard_server(app: AppHandle, provider_id: String, server: String) -> Result<String, String> {
     // Persist/validate against current inventory before passing an exact ID to
     // the existing rotation path, which handles cooldowns, probes and rollback.
@@ -1221,20 +1236,46 @@ mod tests {
 
         // First reading is down: verify once (helper-managed TUN at launch).
         assert!(live.should_recheck(&down));
-        live.note_published(&down);
+        live.note_fast(&down);
         // Steady-state down does not probe again.
         assert!(!live.should_recheck(&down));
 
-        live.note_published(&up);
+        live.note_fast(&up);
         assert!(!live.should_recheck(&up));
         // up -> down and up -> error both re-verify.
         assert!(live.should_recheck(&down));
         assert!(live.should_recheck(&error));
 
         // A down/error reading that was already down stays fast-only.
-        live.note_published(&error);
+        live.note_fast(&error);
         assert!(!live.should_recheck(&error));
         assert!(!live.should_recheck(&down));
+    }
+
+    #[test]
+    fn down_streak_pays_the_full_probe_once_even_when_it_finds_an_engine() {
+        // Regression for the P2 review finding on #352: a helper-managed TUN
+        // engine is up but `--fast` can never see it (its PID lives in the
+        // root-owned helper state dir). Recording the full "up" result as the
+        // last seen state would re-run the expensive probe on every poll.
+        let live = LiveStatus::default();
+        let fast_down = Ok(serde_json::json!({"up": false, "mode": "proxy", "error": null}));
+        let full_up: Result<Value, String> = Ok(serde_json::json!({"up": true}));
+
+        assert!(live.should_recheck(&fast_down));
+        live.note_fast(&fast_down);
+        // The full probe found the engine, but the next fast reading still
+        // cannot see it: the streak must not probe again.
+        assert!(matches!(&full_up, Ok(status) if controller::seen_up(status)));
+        assert!(!live.should_recheck(&fast_down));
+        assert!(!live.should_recheck(&fast_down));
+
+        // Once `--fast` itself sees the engine the streak resets, and a later
+        // down reading is a real transition that verifies again.
+        let fast_up = Ok(serde_json::json!({"up": true}));
+        live.note_fast(&fast_up);
+        assert!(!live.should_recheck(&fast_up));
+        assert!(live.should_recheck(&fast_down));
     }
 
     #[test]
