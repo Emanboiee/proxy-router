@@ -19,6 +19,7 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+import sys
 
 def probe_tcp(host: str, port: int, timeout: float) -> bool:
     """Default reachability probe: connect_ex on a raw socket.
@@ -108,26 +109,6 @@ def int_setting(entry: dict, key: str, default: int) -> int:
         return default
 
 
-def pool_note(name: str, count: int, active: str | None,
-              upstream: dict | None) -> tuple[str, str, str]:
-    """One ``doctor`` pool line as (severity, area, detail).
-
-    A proxy-backed provider has no ``*.conf`` pool by design - its exit is a
-    local hop such as WARP - so an empty pool is correct for it and must never
-    read as a failure. That misreport is how a healthy WARP lane gets mistaken
-    for a dead one. What is worth reporting is whether its upstream answers.
-    """
-    if upstream is not None:
-        host, port = upstream.get("host"), upstream.get("port")
-        detail = f"{name}: proxy-backed (socks5 {host}:{port}) "
-        if upstream.get("listening"):
-            return "ok", "pool", detail + "upstream listening"
-        return "warn", "pool", detail + f"upstream DOWN (run 'router.py provider activate {name}')"
-    if count == 0:
-        return "fail", "pool", f"provider '{name}' has no profiles (drop .conf files into its directory)"
-    return "ok", "pool", f"{name}: {count} profile(s), active {active or '-'}"
-
-
 def attempts_in_window(state: dict, *, now: int, window: int) -> list[int]:
     raw = state.get("attempts", [])
     if not isinstance(raw, list):
@@ -154,9 +135,6 @@ def mark_listening(state: dict, *, now: int) -> dict:
     updated = dict(state)
     updated["activated_at"] = now
     updated["last_error"] = None
-    # A recovered lane forgets its last guard skip, so if it dies again and is
-    # blocked by the same guard, that is news worth logging once more.
-    updated.pop("reported_skip", None)
     return updated
 
 
@@ -330,33 +308,31 @@ class Upstreams:
                 "listening": self.listening(name)}
 
     def ensure_all_logged(self, err=print) -> list[str]:
-        """Activate down upstreams and report each outcome; returns recovered."""
+        """Bulk helper: activate down upstreams, log each outcome, return recovered.
+
+        Opt-in for callers that want a sweep (tests, future maintenance hooks).
+        The engine does not call this on start; ``provider upstream --ensure``
+        is the operator-facing bring-up path.
+        """
         recovered = []
         for event in self.ensure_all():
             if event["state"] == "activated":
                 recovered.append(event["provider"])
                 err(f"router: {event['provider']} upstream activated")
-            elif event["state"] == "skipped":
-                err(f"router: {event['provider']} upstream NOT activated "
-                    f"({event.get('detail') or 'skipped'}); "
-                    f"'provider activate --force' overrides the guards")
             else:
                 err(f"router: {event['provider']} upstream still down after "
                     f"activation: {event.get('detail') or 'unknown error'}")
         return recovered
 
     def ensure_all(self) -> list[dict]:
-        """Activate every proxy provider whose upstream is down and configured."""
+        """Bulk helper: activate every proxy provider whose upstream is down.
+
+        Returns one event per provider that came up or that was attempted.
+        Deliberately not automatic on engine start - bring-up stays opt-in.
+        """
         events = []
         for name in self._providers:
-            if not self._is_proxy(name):
-                continue
-            if self.listening(name):
-                # The lane is up again, however it came back (its own supervisor,
-                # a manual command, our activation). Forget any guard skip we
-                # reported so a later block is reported again instead of
-                # staying silent for the rest of the process's life.
-                self._clear_skip(name)
+            if not self._is_proxy(name) or self.listening(name):
                 continue
             if self.argv(name, "activate") is None:
                 continue
@@ -366,33 +342,7 @@ class Upstreams:
             elif result.get("attempted"):
                 events.append({"provider": name, "state": "failed",
                                "detail": result.get("error") or result.get("reason")})
-            elif self._skip_is_new(name, result.get("reason")):
-                # A guard skip (cooldown / attempt cap) is not an attempt, so
-                # nothing above reported it. Silence here is what made a capped
-                # provider look exactly like a healthy one: the lane was dead
-                # and nothing said why. Report each distinct reason once.
-                events.append({"provider": name, "state": "skipped",
-                               "detail": result.get("reason") or "activation skipped"})
         return events
-
-    def _clear_skip(self, name: str) -> None:
-        """Drop the reported-guard-skip marker, if one is set."""
-        state = self.state(name)
-        if "reported_skip" not in state:
-            return
-        state.pop("reported_skip", None)
-        self._save_state(name, state)
-
-    def _skip_is_new(self, name: str, reason: "str | None") -> bool:
-        """True when this guard reason has not been reported since it last changed."""
-        if not reason:
-            return False
-        state = self.state(name)
-        if state.get("reported_skip") == reason:
-            return False
-        state["reported_skip"] = reason
-        self._save_state(name, state)
-        return True
 
 
 def register_commands(sub) -> None:
@@ -465,3 +415,26 @@ def run_cli(args, upstreams, *, is_proxy, out=print, err=print) -> int:
         return 0 if all(r.get("listening") for r in reports.values()) else 1
     err("router: provider needs an action: activate | deactivate | upstream")
     return 2
+
+
+def reachable(name: str, providers: dict, root, write, upstream_of) -> bool:
+    """Probe one upstream with the caller's adapters, without router state."""
+    return Upstreams(
+        providers=providers, root=root, write=write, is_proxy=lambda n: n in providers,
+        upstream_of=upstream_of).listening(name)
+
+
+def fail(message: str) -> int:
+    """Shared error line for configuration failures."""
+    print(f"router: {message}", file=sys.stderr)
+    return 1
+
+
+def response_event_marker(root, provider: str) -> Path:
+    """Path for one provider's recorded response event."""
+    return Path(root) / "state" / "response-events" / f"{provider}.json"
+
+
+def proxy_profile_key(stem: str) -> Path:
+    """Synthetic egress key for a SOCKS5 provider health record."""
+    return Path(f"{stem}.conf")
