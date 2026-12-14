@@ -218,7 +218,7 @@ def _rule_kind(host: str, route: dict, domain: str, *, configured: dict,
         return "explicit cross-origin root"
     if domain in configured.get(route_id, ()):
         return "configured" if host == domain else "configured suffix"
-    return "source root"
+    return "unknown"
 
 
 def _source_settings(router) -> dict:

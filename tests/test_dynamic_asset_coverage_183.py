@@ -45,6 +45,15 @@ def test_learned_host_is_covered_but_sibling_hosts_are_not():
     assert report["uncovered"] == ["other.asset.example"]
 
 
+def test_learned_dependency_is_one_exact_host_not_a_suffix():
+    """A learned host never covers a subdomain that merely ends with it."""
+    report = domain_autodetect.classify_requested_hosts(
+        ["https://cdn.asset.example/player.bin", "https://evil.cdn.asset.example/x"],
+        ["example.org"], learned=["cdn.asset.example"])
+    assert report["covered"] == [{"host": "cdn.asset.example", "reason": "learned"}]
+    assert report["uncovered"] == ["evil.cdn.asset.example"]
+
+
 def test_non_network_schemes_are_ignored_not_routed():
     report = domain_autodetect.classify_requested_hosts(
         ["ftp://files.example.com/x", "data:text/plain,nothing"], ["example.com"])

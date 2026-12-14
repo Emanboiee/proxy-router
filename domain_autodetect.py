@@ -132,7 +132,7 @@ def classify_requested_hosts(requests: Iterable[object], roots: Iterable[str], *
             covered.setdefault(host, "root")
         elif any(host_matches_root(host, root) for root in explicit):
             covered.setdefault(host, "extra-root")
-        elif any(host_matches_root(host, root) for root in learned_hosts):
+        elif host in learned_hosts:
             covered.setdefault(host, "learned")
         else:
             uncovered.add(host)
