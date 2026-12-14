@@ -305,7 +305,7 @@ function consoleHomePage(): string {
   const siteRows = routes.slice(0, 5).map(route => {
     const domain = route.domains[0] ?? route.id;
     const label = route.domains.length > 1 ? `${route.domains[0]} +${route.domains.length - 1}` : domain || 'Route';
-    const favicon = domain ? `<img class="fav-img" src="${logoSource(domain)}" data-logo-domain="${esc(domain)}" alt="" width="20" height="20">` : '';
+    const favicon = domain ? `<img class="fav-img" src="${esc(logoSource(domain))}" data-logo-domain="${esc(domain)}" alt="" width="20" height="20">` : '';
     return `<li class="row"><span class="fav">${favicon}</span><div class="grow"><strong>${esc(label)}</strong><span class="console-row-note mono">${esc(route.provider)}</span></div></li>`;
   }).join('');
   const siteRowsMarkup = siteRows || `<li class="row muted"><span>${live ? (engineConfig ? 'No routed sites.' : 'Engine routes unavailable.') : 'No routed sites in this profile.'}</span></li>`;
