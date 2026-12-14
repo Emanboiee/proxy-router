@@ -308,7 +308,12 @@ class Upstreams:
                 "listening": self.listening(name)}
 
     def ensure_all_logged(self, err=print) -> list[str]:
-        """Activate down upstreams and report each outcome; returns recovered."""
+        """Bulk helper: activate down upstreams, log each outcome, return recovered.
+
+        Opt-in for callers that want a sweep (tests, future maintenance hooks).
+        The engine does not call this on start; ``provider upstream --ensure``
+        is the operator-facing bring-up path.
+        """
         recovered = []
         for event in self.ensure_all():
             if event["state"] == "activated":
@@ -320,7 +325,11 @@ class Upstreams:
         return recovered
 
     def ensure_all(self) -> list[dict]:
-        """Activate every proxy provider whose upstream is down and configured."""
+        """Bulk helper: activate every proxy provider whose upstream is down.
+
+        Returns one event per provider that came up or that was attempted.
+        Deliberately not automatic on engine start - bring-up stays opt-in.
+        """
         events = []
         for name in self._providers:
             if not self._is_proxy(name) or self.listening(name):

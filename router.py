@@ -664,6 +664,8 @@ def load_config() -> int:
         return fail(f"bad {CONFIG_FILE.name}: provider names/entries are invalid")
     normalized_fallbacks: dict[str, list[str]] = {}
     for name, entry in providers.items():
+        if key_error := provider_upstream.provider_key_error(entry):
+            return fail(f"bad {CONFIG_FILE.name}: provider '{name}' {key_error}")
         if "fail_open_direct" in entry and not isinstance(entry["fail_open_direct"], bool):
             return fail(f"bad {CONFIG_FILE.name}: fail_open_direct must be a boolean")
         directory = entry.get("directory", f"providers/{name}")
