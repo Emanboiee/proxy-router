@@ -25,6 +25,12 @@ const HOP_HEADERS = new Set([
   'te', 'trailer', 'transfer-encoding', 'upgrade', 'host', 'content-length',
 ]);
 
+// Headers that identify or authenticate the caller. They only travel over
+// TLS; a plaintext upstream is a development opt-in, not a reason to leak.
+const CREDENTIAL_HEADERS = new Set([
+  'authorization', 'chatgpt-account-id', 'x-session-id', 'cookie', 'set-cookie',
+]);
+
 function cleanHeaders(headers) {
   const excluded = new Set(HOP_HEADERS);
   for (const name of String(headers.connection || '').split(',')) {
@@ -33,11 +39,16 @@ function cleanHeaders(headers) {
   return Object.fromEntries(Object.entries(headers).filter(([name]) => !excluded.has(name.toLowerCase())));
 }
 
-// Caller Authorization only travels over TLS. A plaintext upstream (explicit
-// development opt-in) still receives routing headers, but never the credential.
+// Caller credentials only travel over TLS. A plaintext upstream (explicit
+// development opt-in) still receives routing headers, but never a credential:
+// Authorization, the ChatGPT account id, the session id, or cookies.
 export function upstreamHeaders(headers, protocol) {
   const forwarded = cleanHeaders(headers);
-  if (protocol !== 'https:') delete forwarded.authorization;
+  if (protocol !== 'https:') {
+    for (const name of Object.keys(forwarded)) {
+      if (CREDENTIAL_HEADERS.has(name.toLowerCase())) delete forwarded[name];
+    }
+  }
   return forwarded;
 }
 
@@ -46,17 +57,42 @@ function jsonResponse(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-async function readBody(req) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > 32 * 1024 * 1024) {
-      throw Object.assign(new Error('Request exceeds 32 MiB'), { status: 413 });
+const MAX_BODY_BYTES = 32 * 1024 * 1024;
+
+// Read the body with a hard cap. On overflow, stop buffering and resume() the
+// request so the rest is discarded: destroying the stream mid-upload resets
+// the socket before the 413 can be delivered. The caller marks the connection
+// non-reusable, so a huge upload cannot pin it open.
+function readBody(req) {
+  return new Promise(function (resolve, reject) {
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+    function settle(error, body) {
+      if (settled) return;
+      settled = true;
+      req.removeListener('data', onData);
+      req.removeListener('end', onEnd);
+      if (error) reject(error);
+      else resolve(body);
     }
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
+    function onData(chunk) {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        req.resume();
+        return settle(Object.assign(new Error('Request exceeds 32 MiB'), { status: 413 }));
+      }
+      chunks.push(chunk);
+    }
+    function onEnd() { settle(null, Buffer.concat(chunks)); }
+    // Kept attached after settling: an aborted upload still emits 'error'.
+    function onError(error) {
+      if (!settled) settle(error);
+    }
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+  });
 }
 
 // Forward bytes as they arrive, including SSE and upstream error/Retry-After headers.
@@ -177,6 +213,8 @@ export function createGateway(config, log = function () {}) {
       forward(req, res, target, body, headers, log, model, idleTimeoutMs);
     } catch (error) {
       if (!res.destroyed && !res.headersSent) {
+        // An over-limit upload is being discarded; never reuse that socket.
+        if (error.status === 413) res.setHeader('connection', 'close');
         jsonResponse(res, error.status || 500, { error: { message: 'Gateway could not process the request' } });
       }
     }
