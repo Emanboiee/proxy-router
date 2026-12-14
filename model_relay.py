@@ -11,7 +11,6 @@ import select
 import socket
 import threading
 import time
-from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from types import SimpleNamespace
@@ -72,61 +71,13 @@ def route_provider(namespace: dict, host: str) -> str | None:
     return default if routing["mode"] == "safe-list" and available(default) else None
 
 
-class UpstreamGate:
-    """Let model requests overlap while selector changes proceed without a reload."""
-    def __init__(self):
-        self.condition = threading.Condition()
-        self.active = set()
-        self.waiting_changes = 0
-        self.changing = False
-
-    def acquire(self):
-        with self.condition:
-            if self.waiting_changes or self.changing:
-                raise OSError("model selector control is switching")
-            lease = object()
-            self.active.add(lease)
-            return lease
-
-    def release(self, lease):
-        with self.condition:
-            self.active.discard(lease)
-            self.condition.notify_all()
-
-    @contextmanager
-    def change(self, timeout=3):
-        allowed = False
-        with self.condition:
-            self.waiting_changes += 1
-            deadline = time.monotonic() + timeout
-            while self.active or self.changing:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                self.condition.wait(remaining)
-            else:
-                self.changing = allowed = True
-        try:
-            yield allowed
-        finally:
-            with self.condition:
-                self.waiting_changes -= 1
-                if self.changing:
-                    self.changing = False
-                self.condition.notify_all()
-
-
 class RouterRecovery:
     """Serialize response attribution and exit changes with the engine controller."""
-    CHANGE_TIMEOUT = 3.0
-    DEFERRED_RETRY = 5.0
 
     def __init__(self, router, host):
         self.router, self.host = router, host
         self.lock = threading.RLock()
-        self.upstream_gate = UpstreamGate()
         self.model_exit_cooldowns = {}
-        self.deferred_until = {}
 
     def _model_controller(self):
         import model_selector
@@ -170,10 +121,6 @@ class RouterRecovery:
     def snapshot(self):
         with self.lock:
             return self._snapshot()
-
-    def prepare(self):
-        # Selector exits switch in place; global fallback restore never applies.
-        return False
 
     def recover_transport(self, expected, *, timeout=45):
         """Rotate a stalled primary without charging it a quota failure."""
