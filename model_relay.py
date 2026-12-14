@@ -15,6 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from types import SimpleNamespace
 
+import egress
+
 log = logging.getLogger("proxy-router.model-relay")
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
                "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length"}
@@ -114,7 +116,14 @@ class RouterRecovery:
                 return self._snapshot() not in (None, current)
             return self.router._with_lock(apply, timeout=min(45, timeout)) is True
 
-    def recover(self, expected):
+    def recover(self, expected, deadline=None):
+        """Charge a 429 to the exit that served it and move the lane.
+
+        ``deadline`` is the reset instant the upstream named in its
+        ``Retry-After`` (epoch seconds), when one was observed: it extends the
+        cooldown/marker applied to that exit. It is never a reason to rotate
+        by itself and an absent value keeps the policy duration.
+        """
         with self.lock:
             def apply():
                 current = self._snapshot()
@@ -136,10 +145,11 @@ class RouterRecovery:
                 if effective == "direct":
                     return False
                 if r.is_proxy_provider(effective):
-                    r._apply_upstream_failure(effective, r.proxy_profile_key(effective), "429", 60)
+                    r._apply_upstream_failure(effective, r.proxy_profile_key(effective), "429", 60,
+                                              deadline=deadline)
                     rotated = False
                 else:
-                    rotated = r.rotate(effective, reason="429") == 0
+                    rotated = r.rotate(effective, reason="429", deadline=deadline) == 0
                 if not rotated:
                     # Follow the live leaf, including nested provider fallbacks.
                     switched = False
@@ -380,6 +390,9 @@ class RelayHandler(BaseHTTPRequestHandler):
                     prefix = b""
                     failed_body = response.read(MAX_BODY + 1) if response.status == 429 else None
                     status = response.status
+                    # The upstream's own reset hint, captured while the 429
+                    # response is still open; absent on non-429s by definition.
+                    retry_after = response.getheader("Retry-After") if status == 429 else None
                     if status == 200 and self.command == "POST":
                         # Some Zen rejections arrive as raw JSON under HTTP 200,
                         # even with an SSE content type. Inspect the first
@@ -414,7 +427,8 @@ class RelayHandler(BaseHTTPRequestHandler):
                         # Close rejected sockets before reloading the network engine.
                         response.close()
                         conn.close()
-                        if server.recovery.recover(exit_before):
+                        reset = egress.parse_retry_after(retry_after, now=time.time())
+                        if server.recovery.recover(exit_before, deadline=reset):
                             retries += 1
                             quota_retries += 1
                             log.info("free-model 429: exit changed; retry %d", retries)
