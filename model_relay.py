@@ -19,6 +19,27 @@ log = logging.getLogger("proxy-router.model-relay")
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
                "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length"}
 MAX_BODY = 32 * 1024 * 1024
+PREAMBLE_LIMIT = 64 * 1024
+
+
+def read_prefix(response, limit=PREAMBLE_LIMIT):
+    """Read at most ``limit`` bytes, stopping at the first non-whitespace byte.
+
+    Only newly read bytes are inspected, so an upstream that trickles
+    whitespace cannot make the whole buffered prefix be rescanned on every
+    read (#307). The limit caps how much is ever buffered.
+    """
+    buffer = bytearray()
+    while len(buffer) < limit:
+        chunk = response.read1(limit - len(buffer))
+        if not chunk:
+            break
+        buffer.extend(chunk)
+        if chunk.strip():
+            return bytes(buffer)
+    if len(buffer) >= limit and not bytes(buffer).strip():
+        raise http.client.HTTPException("oversized response preamble")
+    return bytes(buffer)
 
 
 def route_provider(namespace: dict, host: str) -> str | None:
@@ -392,19 +413,13 @@ class RelayHandler(BaseHTTPRequestHandler):
                     prefix = b""
                     failed_body = response.read(MAX_BODY + 1) if response.status == 429 else None
                     status = response.status
+                    json_error_body = False
                     if status == 200 and self.command == "POST":
                         # Some Zen rejections arrive as raw JSON under HTTP 200,
                         # even with an SSE content type. Inspect the first
                         # meaningful byte before committing headers; normal SSE
                         # stays live even when its first chunk is fragmented.
-                        prefix = response.read1(64 * 1024)
-                        while prefix and not prefix.strip():
-                            if len(prefix) >= 64 * 1024:
-                                raise http.client.HTTPException("oversized response preamble")
-                            chunk = response.read1(64 * 1024 - len(prefix))
-                            if not chunk:
-                                break
-                            prefix += chunk
+                        prefix = read_prefix(response)
                         if prefix.lstrip().startswith(b"{"):
                             prefix += response.read(MAX_BODY + 1 - len(prefix))
                             if len(prefix) > MAX_BODY:
@@ -417,10 +432,12 @@ class RelayHandler(BaseHTTPRequestHandler):
                             if kind == "FreeUsageLimitError" or free and kind == "RateLimitError":
                                 status, failed_body = 429, prefix
                                 prefix = b""
+                                json_error_body = True
                     if status in (502, 503, 504) and self.command == "POST" and free:
                         delay = server.transport_delay(transport_retries)
                         if (transport_retries < server.transport_retries
-                                and time.monotonic() + delay < deadline):
+                                and time.monotonic() + delay < deadline
+                                and not self._client_disconnected()):
                             # Same exit, bounded attempts with backoff: close the
                             # rejected socket before sleeping so a permanently
                             # failing upstream cannot hold it across the wait.
@@ -448,8 +465,12 @@ class RelayHandler(BaseHTTPRequestHandler):
                     self.send_response(status)
                     blocked = HOP_HEADERS | {h.strip().lower() for h in response.getheader("Connection", "").split(",")}
                     for k, v in response.getheaders():
-                        if k.lower() not in blocked:
+                        if k.lower() not in blocked and not (json_error_body and k.lower() == "content-type"):
                             self.send_header(k, v)
+                    if json_error_body:
+                        # The body is the raw JSON error captured above, even
+                        # when the upstream labeled its 200 as SSE (#326).
+                        self.send_header("Content-Type", "application/json")
                     self.send_header("X-Proxy-Router-Retries", str(retries))
                     if transport_retries:
                         self.send_header("X-Proxy-Router-Transport-Retries", str(transport_retries))

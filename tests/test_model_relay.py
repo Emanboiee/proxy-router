@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from model_relay import ModelRelay, RouterRecovery
+from model_relay import ModelRelay, RelayHandler, RouterRecovery, read_prefix
 from tests.test_proxy_provider import load_router, proxy_config, write_conf
 
 pytestmark = [pytest.mark.enable_socket, pytest.mark.allow_hosts(['127.0.0.1'])]
@@ -81,6 +81,7 @@ def relay_path():
         response = conn.getresponse()
         request.last_headers = {k.lower(): v for k, v in response.getheaders()}
         result = response.status, response.read(), response.getheader('X-Proxy-Router-Retries')
+        request.last_content_type = response.getheader('Content-Type')
         conn.close()
         return result
 
@@ -184,6 +185,24 @@ def test_zero_transport_retries_disables_5xx_replay(relay_path):
     assert 'x-proxy-router-transport-retries' not in request.last_headers
 
 
+def test_disconnected_client_skips_5xx_backoff_and_retry(relay_path, monkeypatch):
+    """A client that left before the 5xx must not pay the backoff sleep."""
+    request, statuses, attempts, _, _ = relay_path
+    request.relay.transport_retries = 3
+    statuses.append(503)
+    calls = []
+
+    def disconnected(self):
+        calls.append(1)
+        return len(calls) > 1
+
+    monkeypatch.setattr(RelayHandler, '_client_disconnected', disconnected)
+    started = time.monotonic()
+    assert request()[0] == 503
+    assert len(attempts) == 1
+    assert time.monotonic() - started < 0.25
+
+
 def test_paid_model_5xx_is_not_replayed(relay_path):
     request, statuses, attempts, _, _ = relay_path
     statuses.append(503)
@@ -230,6 +249,51 @@ def test_fragmented_json_limit_preamble_is_detected(relay_path, monkeypatch):
     assert request() == (200, body, '1')
     assert recovery.switches == 1
     assert attempts[0] == attempts[1]
+
+
+def test_large_unterminated_sse_event_streams_within_time_bound(relay_path):
+    """#307: a huge unterminated event streams instead of being rescanned per read."""
+    request, statuses, _, _, _ = relay_path
+    payload = b'data: {"choices":[{"delta":{"content":"' + b"x" * (24 * 1024 * 1024)
+    statuses.append((200, payload))
+    started = time.monotonic()
+    assert request()[:2] == (200, payload)
+    assert time.monotonic() - started < 5
+
+
+def test_whitespace_preamble_scan_work_is_linear():
+    """#307: each read scans only new bytes, never the whole buffered prefix."""
+    class Counting(bytes):
+        examined = 0
+
+        def strip(self, *args):
+            type(self).examined += len(self)
+            return super().strip(*args)
+
+    class Trickle:
+        def __init__(self, total):
+            self.left = total
+
+        def read1(self, size=-1):
+            if not self.left:
+                return b""
+            self.left -= 1
+            return Counting(b" ")
+
+    total = 32 * 1024
+    assert read_prefix(Trickle(total)) == b" " * total
+    assert Counting.examined <= 2 * total
+
+
+def test_json_error_body_under_sse_content_type_stays_valid_json(relay_path):
+    """#326: a JSON error body is never handed to the client as SSE framing."""
+    request, statuses, _, recovery, _ = relay_path
+    recovery.available = False
+    statuses.append((200, b'{"error":{"type":"FreeUsageLimitError"}}'))
+    status, body, _ = request()
+    assert status == 429
+    assert json.loads(body) == {"error": {"type": "FreeUsageLimitError"}}
+    assert request.last_content_type == 'application/json'
 
 
 def setup_router(tmp_path, monkeypatch):

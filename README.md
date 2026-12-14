@@ -963,7 +963,10 @@ Free-model 502/503/504 responses are retried on the same exit up to
 doubling to a 4 s cap), always inside the recovery window. A retried response
 carries `X-Proxy-Router-Transport-Retries`; when the final 5xx is returned
 because the cap or window is exhausted it also carries
-`X-Proxy-Router-Retry-Exhausted: transport`. Paid models are never replayed.
+`X-Proxy-Router-Retry-Exhausted: transport`. Header-timeout retries share that
+`X-Proxy-Router-Transport-Retries` counter (they are capped by `--max-retries`,
+not `--transport-retries`), so the header counts every transport-level
+re-attempt. Paid models are never replayed.
 Client disconnects suppress subsequent retries once the active header wait
 returns. The relay never replays a partially delivered successful stream. It
 listens only on loopback, verifies upstream TLS, and logs no prompts or credentials.
