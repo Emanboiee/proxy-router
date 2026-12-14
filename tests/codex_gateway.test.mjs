@@ -43,6 +43,7 @@ test('catalog, single upstream routing, credential handling, streaming, and erro
     authorization: 'Bearer caller-token',
     'chatgpt-account-id': 'account-private',
     'x-session-id': 'session-private',
+    cookie: 'session=cookie-private',
     'content-type': 'application/json',
   };
   async function post(model, input = 'ready', suffix = '') {
@@ -72,9 +73,11 @@ test('catalog, single upstream routing, credential handling, streaming, and erro
     assert.match(remaining, /response.completed/);
     const call = calls.at(-1);
     assert.equal(call.path, '/openai/responses');
-    assert.equal(call.headers.authorization, undefined);
-    assert.equal(call.headers['chatgpt-account-id'], 'account-private');
-    assert.equal(call.headers['x-session-id'], 'session-private');
+    // Plaintext upstream: every caller credential is stripped, not just
+    // Authorization.
+    for (const name of ['authorization', 'chatgpt-account-id', 'x-session-id', 'cookie']) {
+      assert.equal(call.headers[name], undefined, name);
+    }
     assert.equal(call.body.model, model);
   }
 
@@ -98,7 +101,7 @@ test('catalog, single upstream routing, credential handling, streaming, and erro
   assert.equal(calls.at(-1).path, '/openai/responses/compact');
 });
 
-test('upstream URL policy and Authorization stripping by protocol', function () {
+test('upstream URL policy and credential stripping by protocol', function () {
   const dir = mkdtempSync(join(tmpdir(), 'codex-gateway-policy-'));
   const catalogPath = join(dir, 'models.json');
   writeFileSync(catalogPath, JSON.stringify({ models: [] }));
@@ -128,15 +131,46 @@ test('upstream URL policy and Authorization stripping by protocol', function () 
       authorization: 'Bearer caller-token',
       'chatgpt-account-id': 'account-private',
       'x-session-id': 'session-private',
+      cookie: 'session=cookie-private',
     };
     const tls = upstreamHeaders(caller, 'https:');
-    assert.equal(tls.authorization, 'Bearer caller-token');
-    assert.equal(tls['chatgpt-account-id'], 'account-private');
+    for (const name of ['authorization', 'chatgpt-account-id', 'x-session-id', 'cookie']) {
+      assert.ok(tls[name], name);
+    }
     const plaintext = upstreamHeaders(caller, 'http:');
-    assert.equal(plaintext.authorization, undefined);
-    assert.equal(plaintext['chatgpt-account-id'], 'account-private');
-    assert.equal(plaintext['x-session-id'], 'session-private');
+    for (const name of ['authorization', 'chatgpt-account-id', 'x-session-id', 'cookie']) {
+      assert.equal(plaintext[name], undefined, name);
+    }
   } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('oversized request gets 413 and the gateway stays usable', async function () {
+  const dir = mkdtempSync(join(tmpdir(), 'codex-gateway-413-'));
+  const catalogPath = join(dir, 'models.json');
+  writeFileSync(catalogPath, JSON.stringify({ models: [{ slug: 'gpt-codex' }] }));
+  const gateway = createGateway({
+    catalog_path: catalogPath,
+    openai_base_url: 'http://127.0.0.1:9/openai',
+    allow_insecure_upstream: true,
+  });
+  await new Promise(function (resolve) { gateway.listen(0, '127.0.0.1', resolve); });
+  const base = `http://127.0.0.1:${gateway.address().port}`;
+  try {
+    const oversized = Buffer.alloc(32 * 1024 * 1024 + 1, 0x20);
+    const response = await fetch(base + '/v1/responses', {
+      method: 'POST',
+      headers: { authorization: 'Bearer caller-token', 'content-type': 'application/json' },
+      body: oversized,
+    });
+    assert.equal(response.status, 413);
+    assert.equal(response.headers.get('connection'), 'close');
+    await response.arrayBuffer();
+    assert.equal((await fetch(base + '/health')).status, 200);
+  } finally {
+    gateway.closeAllConnections();
+    gateway.close();
     rmSync(dir, { recursive: true });
   }
 });
