@@ -79,6 +79,7 @@ def relay_path():
         conn = http.client.HTTPConnection(*relay.server_address, timeout=5)
         conn.request('POST', '/v1/chat/completions', payload, headers)
         response = conn.getresponse()
+        request.last_headers = {k.lower(): v for k, v in response.getheaders()}
         result = response.status, response.read(), response.getheader('X-Proxy-Router-Retries')
         conn.close()
         return result
@@ -103,6 +104,16 @@ def test_partial_request_headers_close_within_header_budget(relay_path):
         assert time.monotonic() - started < 2
 
 
+def test_silent_client_closes_within_header_budget(relay_path):
+    """#310: the deadline is armed before the first header byte is read."""
+    request, *_ = relay_path
+    request.relay.header_timeout = 0.3
+    with socket.create_connection(request.relay.server_address, timeout=2) as conn:
+        started = time.monotonic()
+        assert conn.recv(1) == b''
+        assert time.monotonic() - started < 2
+
+
 def test_429s_rotate_and_replay_same_model_before_streaming(relay_path):
     request, statuses, attempts, recovery, body = relay_path
     statuses.extend([429, 429, 200])
@@ -120,6 +131,71 @@ def test_exhaustion_exposes_final_429_and_bounds_retries(relay_path):
     recovery.available = False
     statuses.append(429)
     assert request()[0::2] == (429, '0')
+
+
+def test_transport_backoff_doubles_then_caps(relay_path):
+    request, *_ = relay_path
+    relay = request.relay
+    assert [relay.transport_delay(n) for n in range(6)] == [0.25, 0.5, 1.0, 2.0, 4.0, 4.0]
+
+
+def test_repeated_503_is_bounded_by_transport_retries_and_surfaces_exhaustion(relay_path):
+    """#311: a permanently failing upstream must not consume the whole window."""
+    request, statuses, attempts, recovery, _ = relay_path
+    request.relay.transport_retries = 2
+    statuses.extend([503, 503, 503])
+    started = time.monotonic()
+    status, _, _ = request()
+    assert status == 503
+    assert len(attempts) == 3
+    assert attempts[0] == attempts[1] == attempts[2]
+    assert recovery.switches == 0
+    assert request.last_headers['x-proxy-router-transport-retries'] == '2'
+    assert request.last_headers['x-proxy-router-retry-exhausted'] == 'transport'
+    # 0.25s + 0.5s of backoff really elapsed, and the request stayed bounded.
+    assert 0.7 <= time.monotonic() - started < request.relay.retry_window
+
+
+def test_503_then_success_replays_the_same_request(relay_path):
+    request, statuses, attempts, _, body = relay_path
+    statuses.extend([503, 200])
+    assert request() == (200, body, '0')
+    assert len(attempts) == 2
+    assert attempts[0] == attempts[1]
+    assert request.last_headers['x-proxy-router-transport-retries'] == '1'
+    assert 'x-proxy-router-retry-exhausted' not in request.last_headers
+
+
+@pytest.mark.parametrize('status', [502, 504])
+def test_other_transport_statuses_are_retried_too(relay_path, status):
+    request, statuses, attempts, _, _ = relay_path
+    request.relay.transport_retries = 1
+    statuses.extend([status, 200])
+    assert request()[0] == 200
+    assert len(attempts) == 2
+
+
+def test_zero_transport_retries_disables_5xx_replay(relay_path):
+    request, statuses, attempts, _, _ = relay_path
+    request.relay.transport_retries = 0
+    statuses.append(503)
+    assert request()[0] == 503
+    assert len(attempts) == 1
+    assert 'x-proxy-router-transport-retries' not in request.last_headers
+
+
+def test_paid_model_5xx_is_not_replayed(relay_path):
+    request, statuses, attempts, _, _ = relay_path
+    statuses.append(503)
+    assert request('paid-model')[0] == 503
+    assert len(attempts) == 1
+
+
+@pytest.mark.parametrize('value', [-1, 17])
+def test_transport_retry_cap_is_validated(value):
+    with pytest.raises(ValueError, match='transport retries'):
+        ModelRelay(('127.0.0.1', 0), 'https://example.test/zen/v1', 1, object(),
+                   transport_retries=value)
 
 
 def test_paid_model_generic_429_does_not_rotate(relay_path):
