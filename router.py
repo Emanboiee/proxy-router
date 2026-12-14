@@ -1593,6 +1593,12 @@ def restore_fallback(name: str, host: str, *, automatic: bool = False, force: bo
         # already dead, so deferring would leave the request with no exit.
         if automatic and not force:
             return 3
+        # Legacy measurement unparks the primary, so the host must belong to
+        # it: `restore A --host B` must never clear A on B's health. The
+        # attributed path needs no guard - its probe inbound is pinned to A.
+        attributed = response_provider_for_host(host)
+        if attributed != name and not (force and attributed == serving):
+            return 3
         return probe_restore.legacy_restore(name, host, url, serving, marker, ctx=ctx)
     return probe_restore.attributed_restore(name, host, url, marker, port, ctx=ctx)
 

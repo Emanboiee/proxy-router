@@ -174,7 +174,9 @@ def attributed_restore(name: str, host: str, url: str, marker: Path, port: int,
     if healthy:
         identity = after[0]
         if evidence is not None and evidence != identity:
-            successes = 1
+            # The banked win belongs to the previous dial identity: a changed
+            # exit starts its streak from zero, never one probe short.
+            successes = 0
         successes += 1
         evidence = identity
     else:

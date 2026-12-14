@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import json
 
+import probe_paths
+
 from tests.test_proxy_provider import load_router, mock_wireguard, write_conf
 
 
@@ -53,7 +55,7 @@ def test_parked_wireguard_provider_is_probe_only_and_never_a_route_target(tmp_pa
     config, _selected = router.build_singbox_config()
 
     assert [e["tag"] for e in config["endpoints"]] == ["proton", "probe-warp"]
-    assert router.probe_port("warp") == router.PROBE_PORT_BASE + 1
+    assert router.probe_port("warp") == router.PROBE_PORT_BASE
 
     rules = config["route"]["rules"]
     assert rules[0] == {"inbound": ["probe-warp"], "outbound": "probe-warp"}, \
@@ -107,7 +109,7 @@ def test_parked_proxy_provider_gets_a_probe_outbound_and_inbound(tmp_path):
 def test_probe_port_collision_with_the_listener_is_skipped_not_fatal(tmp_path):
     router = _wireguard_pair(tmp_path)
     _park(router, "warp", "proton")
-    router._port = router.PROBE_PORT_BASE + 1  # the parked provider's would-be port
+    router._port = router.PROBE_PORT_BASE  # the parked provider's would-be port
     config, _selected = router.build_singbox_config()
 
     assert not any(inbound.get("tag", "").startswith("probe-")
@@ -115,6 +117,19 @@ def test_probe_port_collision_with_the_listener_is_skipped_not_fatal(tmp_path):
     assert not any(rule.get("inbound", [""])[0].startswith("probe-")
                    for rule in config["route"]["rules"])
     assert [e["tag"] for e in config["endpoints"]] == ["proton"]
+
+
+def test_probe_ports_reserve_the_local_stack_ports():
+    """The old 2082 base handed the first provider the model relay's port and
+    the third the model-selector control port. Allocation must stay clear of
+    every fixed port the stack owns."""
+    providers = {f"p{index}": {} for index in range(8)}
+    ports = probe_paths.probe_ports(providers)
+
+    assert len(set(ports.values())) == len(ports), "probe ports must be distinct"
+    assert not set(ports.values()) & probe_paths.RESERVED_STACK_PORTS
+    assert not set(ports.values()) & {2080, 2082, 2084, 8090, 8091}
+    assert min(ports.values()) >= probe_paths.PROBE_PORT_BASE
 
 
 def test_tun_build_carries_no_probe_path(tmp_path):

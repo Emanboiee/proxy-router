@@ -9,7 +9,18 @@ from __future__ import annotations
 import os
 
 
-PROBE_PORT_BASE = 2081
+# Dedicated block, clear of the local stack's fixed ports and of the OS
+# ephemeral range (49152+ on macOS, 32768+ on Linux), so a probe inbound can
+# never shadow another service or a client's outgoing socket.
+PROBE_PORT_BASE = 21000
+
+# Fixed ports this stack already owns. The router listener is passed in
+# separately (it is configurable), so it is checked at allocation time too.
+#   2082 model relay loopback
+#   2084 model-selector control
+#   8090 OC2API adapter
+#   8091 dashboard/control helper
+RESERVED_STACK_PORTS = frozenset({2082, 2084, 8090, 8091})
 
 
 def effective_uid() -> int:
@@ -22,12 +33,31 @@ def probe_tag(name: str) -> str:
     return f"probe-{name}"
 
 
+def probe_ports(providers: dict) -> dict[str, int]:
+    """Allocate one stable probe port per provider, skipping stack-owned ports.
+
+    Allocation is sequential over the provider order, so two providers can
+    never be handed the same port after a reserved-port skip. A port may
+    still equal the router listener; ``probe_port`` rejects that one.
+    """
+    ports: dict[str, int] = {}
+    candidate = PROBE_PORT_BASE
+    for name in providers:
+        while candidate in RESERVED_STACK_PORTS:
+            candidate += 1
+        if candidate > 65535:
+            break
+        ports[name] = candidate
+        candidate += 1
+    return ports
+
+
 def probe_port(providers: dict, name: str, listen_port: int) -> int | None:
     """Return a stable probe port, or None on a listener collision or overflow."""
     if name not in providers:
         return None
-    port = PROBE_PORT_BASE + list(providers).index(name) + 1
-    return None if port == listen_port or port > 65535 else port
+    port = probe_ports(providers).get(name)
+    return None if port is None or port == listen_port else port
 
 
 def probe_inbound(name: str, port: int) -> dict:

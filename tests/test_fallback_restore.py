@@ -681,3 +681,48 @@ def test_attributed_restore_defers_when_the_proxy_upstream_changed(controller):
     deactivate.assert_not_called()
     assert r.active_fallback("warp") == "proton"
     assert json.loads(_restore_marker(r).read_text())["successes"] == 0
+
+
+def test_attributed_restore_does_not_double_count_a_changed_identity(controller):
+    """A banked win belongs to the exit it measured. When the loaded probe
+    identity changes between attempts, one new healthy probe is ONE win -
+    not threshold reached by carrying the old win over."""
+    r = controller
+    assert r.activate_fallback("warp", target="proton") == 0
+    _enable_attributed(r)
+    r.probe_egress.return_value = {"status": 200}
+    assert r.restore_fallback("warp", "discord.com", automatic=True) == 1
+    marker = _restore_marker(r)
+    payload = json.loads(marker.read_text())
+    assert payload["successes"] == 1
+    payload["attempted_at"] = 0
+    marker.write_text(json.dumps(payload))
+    # Same probe path, different dial identity (a profile rotation).
+    config = json.loads(r.SING_BOX_CONFIG.read_text())
+    config["endpoints"][0]["peers"][0]["address"] = "192.0.2.77"
+    r.SING_BOX_CONFIG.write_text(json.dumps(config))
+
+    with mock.patch.object(r, "engine_reload", return_value=0) as reload_engine:
+        assert r.restore_fallback("warp", "discord.com", automatic=True) == 1
+    reload_engine.assert_not_called()
+    assert r.active_fallback("warp") == "proton"
+    updated = json.loads(marker.read_text())
+    assert updated["successes"] == 1, "a changed identity starts a new streak"
+    assert updated["probe"]["peers"][0]["address"] == "192.0.2.77"
+
+
+def test_legacy_restore_refuses_a_host_attributed_to_another_provider(controller):
+    """Without a probe inbound the primary is unparked to measure, so a host
+    that routes to another provider must not decide this provider's health."""
+    r = controller
+    r._providers["other"] = {}
+    r._routes.append({"id": "other", "domains": ["example.com"], "provider": "other"})
+    assert r.activate_fallback("warp", target="proton") == 0
+    r.probe_egress.return_value = {"status": 200}
+
+    with mock.patch.object(r, "deactivate_fallback", return_value=0) as deactivate:
+        assert r.restore_fallback("warp", "example.com") == 3
+
+    deactivate.assert_not_called()
+    r.probe_egress.assert_not_called()
+    assert r.active_fallback("warp") == "proton"
