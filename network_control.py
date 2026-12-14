@@ -18,6 +18,14 @@ import worker_lock
 
 REDACTED = {"<redacted>", "<hidden>", "(null)"}
 
+# One policy for every Wi-Fi loss guard. README documents two lost-link
+# readings before teardown and two connected readings before reconnect; both
+# the state machine and the worker below read these instead of private copies.
+DISCONNECT_AFTER_LOSSES = 2
+RECONNECT_AFTER_RETURNS = 2
+GUARD_INTERVAL_SECONDS = 5
+NETWORK_CHECK_INTERVAL_SECONDS = 15
+
 
 def valid_ssid(value):
     return (
@@ -35,6 +43,33 @@ def read_json(path):
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+class CachedJson:
+    """Parse a JSON file once per unchanged (inode, mtime, size).
+
+    The guard worker polls every few seconds; re-parsing an unchanged
+    preferences file on every tick is pure overhead. Atomic writers replace the
+    inode, so a rewrite is never mistaken for the cached copy.
+    """
+
+    def __init__(self):
+        self._key = None
+        self._value = {}
+
+    def read(self, path):
+        path = Path(path)
+        try:
+            info = path.stat()
+        except OSError:
+            self._key = None
+            self._value = {}
+            return self._value
+        key = (str(path), info.st_ino, info.st_mtime_ns, info.st_size)
+        if key != self._key:
+            self._value = read_json(path)
+            self._key = key
+        return self._value
 
 
 def write_bytes(path, value):
@@ -75,8 +110,9 @@ def preferences(root):
     return read_json(Path(root) / "state" / "network-preferences.json")
 
 
-def disconnect_enabled(root):
-    return preferences(root).get("disconnect_on_loss", True) is not False
+def disconnect_enabled(root, preferences_value=None):
+    value = preferences(root) if preferences_value is None else preferences_value
+    return value.get("disconnect_on_loss", True) is not False
 
 
 def set_disconnect(root, enabled):
@@ -284,16 +320,17 @@ def observed_ssid(root, status):
     return ssid if valid_ssid(ssid) else None
 
 
-def view(root, status):
+def view(root, status, *, preferences_value=None):
     if status.get("connected") and sys.platform == "darwin":
         ssid = native_ssid() or observed_ssid(root, status)
         if ssid:
             status = dict(status, ssid=ssid, identity="available")
     ssid = status.get("ssid")
+    value = preferences(root) if preferences_value is None else preferences_value
     return dict(
         status,
         recent=remember(root, ssid if status.get("connected") else None),
-        disconnect_on_loss=disconnect_enabled(root),
+        disconnect_on_loss=disconnect_enabled(root, value),
     )
 
 
@@ -419,16 +456,43 @@ class Guard:
             self.pending_disconnect = False
             self.losses = 0
             self.returns += 1
-            return "network-reconnect" if network_off and self.returns >= 2 else None
+            return (
+                "network-reconnect"
+                if network_off and self.returns >= RECONNECT_AFTER_RETURNS
+                else None
+            )
         self.returns = 0
         self.losses += 1
         return (
             "network-disconnect"
             if enabled
-            and self.losses >= 2
+            and self.losses >= DISCONNECT_AFTER_LOSSES
             and (not network_off or self.pending_disconnect)
             else None
         )
+
+
+def worker_log_path(root):
+    return Path(root) / "state" / "network-guard.log"
+
+
+def open_worker_log(path):
+    """Open the guard log private from the first byte, never through a link.
+
+    ``O_NOFOLLOW`` closes the symlink race the audit found in the old
+    ``open``-then-``chmod`` sequence; ``fchmod`` tightens a pre-existing file
+    without touching whatever a link might have pointed at.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    except (AttributeError, OSError):
+        pass
+    return os.fdopen(fd, "a", encoding="utf-8")
 
 
 def start(root):
@@ -441,13 +505,21 @@ def start(root):
             pass
     except TimeoutError:
         return
-    subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--worker", str(root)],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    try:
+        output = open_worker_log(worker_log_path(root))
+    except OSError:
+        output = subprocess.DEVNULL
+    try:
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "--worker", str(root)],
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=output,
+            start_new_session=True,
+        )
+    finally:
+        if output is not subprocess.DEVNULL:
+            output.close()
 
 
 def worker(root):
@@ -455,12 +527,16 @@ def worker(root):
     try:
         with worker_lock.exclusive(root / "state" / "network-guard.lock", timeout=0.1):
             guard = Guard()
+            preferences_cache = CachedJson()
             last_check = 0
             while not (root / "state" / "manual-off").exists():
-                status = view(root, probe(root))
+                preferences_value = preferences_cache.read(
+                    root / "state" / "network-preferences.json"
+                )
+                status = view(root, probe(root), preferences_value=preferences_value)
                 action = guard.action(
                     status,
-                    enabled=disconnect_enabled(root),
+                    enabled=disconnect_enabled(root, preferences_value),
                     manual_off=False,
                     network_off=(root / "state" / "network-off").exists(),
                 )
@@ -492,7 +568,10 @@ def worker(root):
                                 "checked_at": int(time.time()),
                             },
                         )
-                    elif status.get("connected") and time.monotonic() - last_check > 15:
+                    elif (
+                        status.get("connected")
+                        and time.monotonic() - last_check > NETWORK_CHECK_INTERVAL_SECONDS
+                    ):
                         checked = subprocess.run(
                             [sys.executable, str(root / "router.py"), "network-check"],
                             timeout=45, capture_output=True, text=True,
@@ -516,7 +595,7 @@ def worker(root):
                             "checked_at": int(time.time()),
                         },
                     )
-                time.sleep(5)
+                time.sleep(GUARD_INTERVAL_SECONDS)
     except TimeoutError:
         return
 
