@@ -1591,7 +1591,9 @@ def restore_fallback(name: str, host: str, *, automatic: bool = False, force: bo
         "rc": fail,
     }
     if port is None:
-        if automatic:
+        # A forced restore is the #219 quota fast path: the serving fallback is
+        # already dead, so deferring would leave the request with no exit.
+        if automatic and not force:
             return 3
         return probe_restore.legacy_restore(name, host, url, serving, marker, ctx=ctx)
     return probe_restore.attributed_restore(name, host, url, marker, port, ctx=ctx)
