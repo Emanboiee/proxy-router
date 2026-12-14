@@ -62,8 +62,42 @@ class AllowlistTests(unittest.TestCase):
             with self.subTest(host=host):
                 self.assertFalse(self.mod.is_allowed(host))
 
+    def test_private_link_local_and_metadata_literals_rejected_by_default(self):
+        # Audit: the gate used to deny only loopback, leaving the whole
+        # private/link-local/metadata SSRF surface reachable.
+        for host in (
+            "10.0.0.5", "172.16.0.1", "192.168.1.1", "169.254.169.254",
+            "0.0.0.0", "::", "fd00::1", "fe80::1", "fd00:ec2::254",
+        ):
+            with self.subTest(host=host):
+                self.assertFalse(self.mod.is_allowed(host))
+
+    def test_legacy_private_spellings_rejected_by_default(self):
+        for host in ("10.1", "0x0a000001", "012.1"):
+            with self.subTest(host=host):
+                self.assertFalse(self.mod.is_allowed(host))
+
+    def test_metadata_hostnames_rejected_by_default(self):
+        for host in ("metadata", "metadata.google.internal"):
+            with self.subTest(host=host):
+                self.assertFalse(self.mod.is_allowed(host))
+
     def test_public_host_allowed_by_default(self):
-        self.assertTrue(self.mod.is_allowed("example.com"))
+        with patch.object(self.mod, "_resolved_addresses",
+                          return_value=["93.184.216.34"]):
+            self.assertTrue(self.mod.is_allowed("example.com"))
+
+    def test_hostname_resolving_to_private_address_rejected(self):
+        for addresses in (["127.0.0.1"], ["10.0.0.7"],
+                          ["93.184.216.34", "169.254.169.254"]):
+            with self.subTest(addresses=addresses), \
+                    patch.object(self.mod, "_resolved_addresses",
+                                 return_value=addresses):
+                self.assertFalse(self.mod.is_allowed("rebind.example"))
+
+    def test_unresolvable_hostname_allowed_for_dial_to_fail(self):
+        with patch.object(self.mod, "_resolved_addresses", return_value=[]):
+            self.assertTrue(self.mod.is_allowed("does-not-resolve.example"))
 
     def test_allowlist_limits_destinations(self):
         with patch.dict(os.environ, {self.mod.ALLOW_ENV: "example.com"}):
@@ -74,6 +108,13 @@ class AllowlistTests(unittest.TestCase):
     def test_explicit_allowlist_can_permit_loopback(self):
         with patch.dict(os.environ, {self.mod.ALLOW_ENV: "127.0.0.1"}):
             self.assertTrue(self.mod.is_allowed("127.0.0.1"))
+
+    def test_explicit_allowlist_can_permit_private_destinations(self):
+        with patch.dict(os.environ,
+                        {self.mod.ALLOW_ENV: "192.168.1.10,internal.example"}):
+            self.assertTrue(self.mod.is_allowed("192.168.1.10"))
+            self.assertTrue(self.mod.is_allowed("api.internal.example"))
+            self.assertFalse(self.mod.is_allowed("example.com"))
 
 
 if __name__ == "__main__":

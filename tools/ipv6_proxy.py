@@ -16,6 +16,12 @@ import ipaddress
 import os
 import socket
 import sys
+from pathlib import Path
+
+# tools/ sits one level below the repo root; make the shared leaf safety
+# module importable when this file runs as a script (python tools/ipv6_proxy.py).
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import net_safety  # noqa: E402 - path bootstrap must run before the import
 
 # Legacy IPv4 spellings (``127.1``, ``2130706433``, ``0x7f000001``,
 # ``0177.0.0.1``) are accepted by the OS resolver but rejected by
@@ -57,31 +63,67 @@ def parse_target(target: str) -> tuple[str, int]:
     return host, port
 
 
-def is_allowed(host: str) -> bool:
-    """Gate CONNECT destinations; loopback is denied unless allowlisted."""
+def _allowlisted(host: str) -> bool:
+    """True when ``host`` matches an entry of IPV6_PROXY_ALLOW (suffix-aware)."""
     raw = os.environ.get(ALLOW_ENV, "").strip()
-    if raw:
-        entries = [entry.strip() for entry in raw.split(",") if entry.strip()]
-        host = host.lower().rstrip(".")
-        for entry in entries:
-            entry = entry.lower().rstrip(".")
-            if host == entry or host.endswith("." + entry):
-                return True
+    if not raw:
         return False
-    normalized = host.lower().rstrip(".")
-    if normalized == "localhost":
-        return False
+    for entry in raw.split(","):
+        entry = entry.strip().lower().rstrip(".")
+        if entry and (host == entry or host.endswith("." + entry)):
+            return True
+    return False
+
+
+def _literal_address(host: str) -> str | None:
+    """Normalize an IP literal, including legacy numeric IPv4 spellings.
+
+    Returns None for a hostname (or anything inet_aton rejects).
+    """
     try:
-        return not ipaddress.ip_address(normalized).is_loopback
+        ipaddress.ip_address(host)
+        return host
     except ValueError:
         pass
-    # Fail closed for loopback even in legacy numeric/octal/hex dotted forms
-    # that ipaddress rejects but the system resolver happily routes to 127/8.
     try:
-        packed = socket.inet_aton(normalized)
+        return socket.inet_ntoa(socket.inet_aton(host))
     except OSError:
-        return True  # a hostname, not an IP literal
-    return packed[0] != 127
+        return None
+
+
+def _resolved_addresses(host: str) -> list[str]:
+    """Best-effort DNS resolution; empty list when the name does not resolve."""
+    try:
+        return [str(info[4][0]).strip("[]")
+                for info in socket.getaddrinfo(host, None)]
+    except OSError:
+        return []
+
+
+def is_allowed(host: str) -> bool:
+    """Gate CONNECT destinations.
+
+    Default-deny loopback, private, link-local, reserved and cloud-metadata
+    targets; ``IPV6_PROXY_ALLOW`` is the explicit allowlist (and, when set,
+    the only way in). Hostnames are denied when ANY resolved address is
+    private, so a name cannot smuggle a LAN/metadata destination past the
+    gate.
+    """
+    host = host.lower().rstrip(".")
+    if _allowlisted(host):
+        return True
+    if os.environ.get(ALLOW_ENV, "").strip():
+        return False  # allowlist configured: unlisted destinations are denied
+    if host == "localhost" or host in net_safety.METADATA_HOSTNAMES:
+        return False
+    literal = _literal_address(host)
+    if literal is not None:
+        return not net_safety.addr_is_private(literal)
+    addresses = _resolved_addresses(host)
+    if not addresses:
+        # Unresolvable: no destination to protect, and the dial will fail.
+        return True
+    return not any(net_safety.addr_is_private(address) for address in addresses)
 
 
 class Ipv6ConnectHandler(BaseHTTPRequestHandler):
