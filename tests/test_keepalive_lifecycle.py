@@ -211,6 +211,8 @@ class LifecycleHarness:
         self.fallback_file = self.root / "fallback.state"
         if fallback:
             self.fallback_file.write_text("cloudflare")
+        self.stderr_path = self.root / "keepalive.err"
+        self._stderr = open(self.stderr_path, "w")
         env = dict(os.environ)
         env["PATH"] = f"{self.root / 'bin'}:" + env["PATH"]
         env["PROXY_KEEPALIVE_INTERVAL"] = interval
@@ -240,7 +242,7 @@ class LifecycleHarness:
             env["FAKE_TEXT_CONFIGURED"] = text_configured
         self.env = env
         self.proc = subprocess.Popen([str(target)], env=env,
-                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=self._stderr,
                                      text=True, start_new_session=(os.name == "posix"))
 
     def lines(self) -> list[str]:
@@ -251,11 +253,41 @@ class LifecycleHarness:
     def matching(self, prefix: str) -> list[str]:
         return [line for line in self.lines() if line.startswith(prefix)]
 
+    def stderr_text(self) -> str:
+        try:
+            return self.stderr_path.read_text()
+        except OSError:
+            return ""
+
+    def wait_for_stderr(self, needle: str, timeout: float = 20.0) -> str:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            text = self.stderr_text()
+            if needle in text:
+                return text
+            time.sleep(0.05)
+        return self.stderr_text()
+
+    def wait_until(self, predicate, timeout: float = 20.0) -> bool:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if predicate():
+                return True
+            time.sleep(0.05)
+        return predicate()
+
+    def _write_state(self, path: Path, text: str) -> None:
+        # The keepalive loop reads these files every tick; a truncate-then-write
+        # could let it observe an empty gap/egress state and act on it.
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(text)
+        os.replace(tmp, path)
+
     def set_egress(self, state: str) -> None:
-        self.egress_file.write_text(state)
+        self._write_state(self.egress_file, state)
 
     def set_gap(self, text: str) -> None:
-        self.gap_file.write_text(text)
+        self._write_state(self.gap_file, text)
 
     def wait_for_log(self, prefix: str, timeout: float = 20.0) -> list[str]:
         deadline = time.time() + timeout
@@ -279,7 +311,7 @@ class LifecycleHarness:
         else:
             self.proc.terminate()
         try:
-            self.out, self.err = self.proc.communicate(timeout=5)
+            self.out, _ = self.proc.communicate(timeout=5)
         except subprocess.TimeoutExpired:
             if os.name == "posix":
                 try:
@@ -290,12 +322,15 @@ class LifecycleHarness:
                     self.proc.kill()
             else:
                 self.proc.kill()
-            self.out, self.err = self.proc.communicate()
+            self.out, _ = self.proc.communicate()
         for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
             if stream is not None and not stream.closed:
                 stream.close()
         if self.proc.returncode is None:
             raise RuntimeError("keepalive child did not reach a terminal state")
+        if not self._stderr.closed:
+            self._stderr.close()
+        self.err = self.stderr_text()
         from tests.safety import get_session_registry
         get_session_registry().unregister(self.proc.pid)
         if self._tmp is not None:
@@ -398,9 +433,14 @@ class NetworkGapDeferralTests(unittest.TestCase):
         h = LifecycleHarness(egress="dead", gap=self.GAP_SIGNALS[0])
         try:
             # Every incident signal defers: no rotation while any is present.
+            # Wait for real probe ticks (the loop's sleep is faked) instead of
+            # a wall-clock sleep, so load can never make this vacuous.
             for sig in self.GAP_SIGNALS:
                 h.set_gap(sig)
-                time.sleep(2.0)
+                probes = len(h.matching("egress check"))
+                self.assertTrue(
+                    h.wait_until(lambda probes=probes: len(h.matching("egress check")) >= probes + 2),
+                    f"keepalive never probed during gap {sig!r}: {h.lines()}")
                 lines = h.lines()
                 self.assertEqual([line for line in lines if line.startswith("rotate cloudflare")], [],
                                  f"gap {sig!r} must never rotate: {lines}")
@@ -412,11 +452,14 @@ class NetworkGapDeferralTests(unittest.TestCase):
             h.set_gap("")
             ons = h.wait_for_log("failover cloudflare on", timeout=20.0)
             self.assertTrue(ons, f"no park after gap cleared: {h.lines()[before:]}")
+            # The shell prints the parked note only after the failover child
+            # exits; wait for it so close() cannot kill the note mid-flight.
+            err = h.wait_for_stderr("parked 'cloudflare' on fallback", timeout=20.0)
             h.close()
-            self.assertIn("network gap detected", h.err,
-                          f"gap deferral note missing: {h.err!r}")
-            self.assertIn("parked 'cloudflare' on fallback", h.err,
-                          f"parked note missing after recovery: {h.err!r}")
+            self.assertIn("network gap detected", err,
+                          f"gap deferral note missing: {err!r}")
+            self.assertIn("parked 'cloudflare' on fallback", err,
+                          f"parked note missing after recovery: {err!r}")
         finally:
             h.close()
 
