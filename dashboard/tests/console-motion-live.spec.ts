@@ -21,7 +21,9 @@ test('power ring stroke changes through a running animation', async ({page}) => 
   // A genuine transition starts at the old colour and interpolates to the new one.
   expect(running).toBeGreaterThan(0);
   await expect(page.getByRole('heading', {name: 'Connected'})).toBeVisible();
-  await page.waitForTimeout(280);
+  // Poll instead of sleeping a fixed 280ms: wait for the animation to finish,
+  // then the settled colour must differ from the pre-click one.
+  await expect.poll(async () => page.locator('.power .arc').evaluate(el => (el as Element).getAnimations().length)).toBe(0);
   const after = await page.locator('.power .arc').evaluate(el => getComputedStyle(el).stroke);
   expect(before).not.toBe(after);
 });

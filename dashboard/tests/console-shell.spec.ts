@@ -37,11 +37,13 @@ test('console Overview shows the Signal Console identity and keeps real connecti
   await expect(page.locator('svg.spark')).toBeVisible();
   await expect(page.getByRole('heading', {name: 'Throughput'})).toBeVisible();
 
-  // Top routed sites + activity log, with the sample-data honesty footer.
+  // Top routed sites + activity log are real data; only Throughput is sample,
+  // and it carries a visible SAMPLE chip in every host.
   await expect(page.getByRole('heading', {name: 'Top routed sites'})).toBeVisible();
   await expect(page.getByRole('heading', {name: 'Activity'})).toBeVisible();
   await expect(page.locator('.event-log li').first()).toBeVisible();
-  await expect(page.locator('.console-foot')).toContainText('SAMPLE DATA');
+  await expect(page.locator('.sample-chip')).toBeVisible();
+  await expect(page.locator('.sample-chip')).toContainText(/sample/i);
 
   // Real connect/disconnect still work from the ported ring/controls.
   await page.getByRole('button', {name: 'Connect', exact: true}).click();

@@ -35,7 +35,8 @@ test('console has no spaced captions or mono subtitles and stays usable', async 
   }));
   expect(style.letterSpacing).toBe('normal');
   expect(style.fontFamily).not.toContain('Mono');
-  await expect(foot).toContainText('SAMPLE DATA');
+  // The only remaining sample widget is Throughput, and its chip says so.
+  await expect(page.locator('.sample-chip')).toContainText(/sample/i);
   expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);
 
   // The same cleanup applies to the ported Routes screen.

@@ -17,9 +17,10 @@ test('console Top routed sites shows real site logos', async ({page}) => {
 
   const sites = page.locator('.card').filter({has: page.getByRole('heading', {name: 'Top routed sites'})});
   const rows = sites.locator('.list .row');
-  await expect(rows).toHaveCount(5);
+  // Browser preview has no engine: the real active-profile domains are shown.
+  await expect(rows).toHaveCount(3);
 
-  const domains = ['discord.com', 'twitch.tv', 'opencode.ai', 'roblox.com', 'static.twitchcdn.net'];
+  const domains = ['discord.com', 'twitch.tv', 'static.twitchcdn.net'];
   for (const domain of domains) {
     const img = rows.filter({hasText: domain}).locator('img.fav-img');
     await expect(img).toHaveCount(1);

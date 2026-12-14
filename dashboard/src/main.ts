@@ -282,9 +282,9 @@ function homePage(): string {
 }
 
 /**
- * Signal Console Overview — a port of the isolated redesign's strongest screen.
- * Values are clearly marked sample data; the connection control is the same
- * real data-action the standard hero uses, so connect/disconnect stay truthful.
+ * Signal Console Overview. Top routed sites and Activity read real data
+ * (engine routes / the controller log); only the throughput sparkline is
+ * sample data and carries a visible SAMPLE chip in every host, desktop included.
  */
 function consoleHomePage(): string {
   const [title] = statusTitle();
@@ -292,18 +292,26 @@ function consoleHomePage(): string {
   const connected = previewState === 'connected';
   const action = connected ? 'disconnect' : 'connect';
   const actionLabel = connected ? 'Disconnect' : 'Connect';
-  const sites = [
-    ['discord.com', 1284], ['twitch.tv', 642], ['opencode.ai', 318],
-    ['roblox.com', 207], ['static.twitchcdn.net', 96],
-  ] as const;
-  const maxHits = Math.max(...sites.map(site => site[1]));
-  const siteRows = sites.map(([domain, hits]) => `<li class="row"><span class="fav"><img class="fav-img" src="${logoSource(domain)}" data-logo-domain="${domain}" alt="" width="20" height="20"></span><div class="grow"><strong>${domain}</strong><div class="bar"><span style="width:${Math.round(hits / maxHits * 100)}%"></span></div></div><span class="hits mono">${hits.toLocaleString()}</span></li>`).join('');
-  const events = [
-    ['19:42:08', 'Network check passed'], ['19:38:15', 'Routing mode: safe-list'],
-    ['19:31:02', 'Switched to Cloudflare WARP'], ['19:24:47', 'Added opencode.ai'],
-    ['19:03:11', 'Profile: School access'],
-  ] as const;
-  const eventRows = events.map(([time, message]) => `<li><span>${message}</span><time>${time}</time></li>`).join('');
+  // The desktop app reads the engine's real routes; the browser preview has no
+  // engine, so it shows the active profile's real routed domains instead.
+  const live = isTauri();
+  const engineRoutes = live && Array.isArray(engineConfig?.routes) ? engineConfig!.routes! : [];
+  const routes = live
+    ? engineRoutes.map(route => {
+      const domains = Array.isArray(route.domains) ? route.domains.filter((domain): domain is string => typeof domain === 'string') : [];
+      return { domains, id: String(route.id ?? ''), provider: String(route.provider ?? 'direct') };
+    })
+    : profile.domains.map(domain => ({ domains: [domain], id: domain, provider: activeProvider()?.name ?? 'direct' }));
+  const siteRows = routes.slice(0, 5).map(route => {
+    const domain = route.domains[0] ?? route.id;
+    const label = route.domains.length > 1 ? `${route.domains[0]} +${route.domains.length - 1}` : domain || 'Route';
+    const favicon = domain ? `<img class="fav-img" src="${logoSource(domain)}" data-logo-domain="${esc(domain)}" alt="" width="20" height="20">` : '';
+    return `<li class="row"><span class="fav">${favicon}</span><div class="grow"><strong>${esc(label)}</strong><span class="console-row-note mono">${esc(route.provider)}</span></div></li>`;
+  }).join('');
+  const siteRowsMarkup = siteRows || `<li class="row muted"><span>${live ? (engineConfig ? 'No routed sites.' : 'Engine routes unavailable.') : 'No routed sites in this profile.'}</span></li>`;
+  // Real dashboard activity: the controller's own log, newest first.
+  const eventRows = snapshot.logs.slice(0, 6).map(message => `<li><span>${esc(message)}</span></li>`).join('')
+    || '<li class="muted"><span>No dashboard activity yet.</span></li>';
   // A deterministic, hand-authored sample series — never live traffic.
   const points = [48, 44, 39, 43, 41, 36, 38, 40, 47, 58, 74, 69, 61, 67, 72, 63, 58, 71, 66, 60];
   // Deterministic HH:MM sample timestamps (19:00..19:57), one per point — never live traffic.
@@ -327,23 +335,28 @@ function consoleHomePage(): string {
           <svg viewBox="0 0 156 156" aria-hidden="true"><circle class="track" cx="78" cy="78" r="74"/><circle class="arc" cx="78" cy="78" r="74"/></svg>
           <span class="node"><svg class="power-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg></span>
         </button>
+        <div class="hero-mode">
+          <span class="badge" id="console-live-vpn-mode" aria-label="Live VPN mode">${esc(modeLabel())}</span>
+          ${vpnModeControl()}
+        </div>
       </section>
       <div class="right-col">
         <div class="card">
-          <div class="card-h"><h2>Throughput</h2><div class="legend"><span><i class="direct-dot" aria-hidden="true"></i>Direct</span></div></div>
+          <div class="card-h"><h2>Throughput</h2><div class="legend"><span class="sample-chip">Sample</span><span><i class="direct-dot" aria-hidden="true"></i>Direct</span></div></div>
           <div class="spark-wrap">
             <svg class="spark" viewBox="0 0 300 120" preserveAspectRatio="none" role="img" tabindex="0" data-points="${points.join(',')}" data-times="${times.join(',')}" aria-label="Sample throughput chart. Hover or use arrow keys to read values."><polyline points="${sparkPoints}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
-            <div class="spark-tip" hidden><span class="spark-tip-time" aria-live="polite"></span><strong class="spark-tip-value" aria-live="polite"></strong><span class="tput-detail">peak ${max} Mb/s · avg ${avg} Mb/s · latest ${latest} Mb/s · min ${min} Mb/s · ${points.length} pts · sample</span></div>
+            <div class="spark-tip" hidden aria-live="polite"><span class="spark-tip-time"></span><strong class="spark-tip-value"></strong><span class="tput-detail">peak ${max} Mb/s · avg ${avg} Mb/s · latest ${latest} Mb/s · min ${min} Mb/s · ${points.length} pts · sample</span></div>
           </div>
         </div>
       </div>
     </div>
     <div class="grid g-2">
       <section class="card"><div class="card-h"><h2>Top routed sites</h2><a class="btn sm" href="#profiles">Manage →</a></div>
-        <ul class="list">${siteRows}</ul></section>
+        <ul class="list">${siteRowsMarkup}</ul>
+        <div class="console-foot"><span>${live ? 'ENGINE ROUTES · FROM ROUTER.JSON' : 'LOCAL PROFILE · SELECTIVE ROUTING'}</span></div></section>
       <section class="card activity"><div class="card-h"><h2>Activity</h2></div>
         <ul class="event-log">${eventRows}</ul>
-        <div class="console-foot"><span>SAMPLE DATA</span></div>
+        <div class="console-foot"><span>DASHBOARD LOG · NEWEST FIRST</span></div>
       </section>
     </div>
   </section>`;
@@ -551,7 +564,7 @@ warp-cli proxy port 40000
 warp-cli connect</pre><p class="field-note">To see an existing port, run <code>warp-cli settings</code>. A new Cloudflare WARP connection uses the provider ID <code>cloudflare</code> when available, matching school presets.</p></details></div>` : '<div class="wide provider-fields" data-provider-fields="tailscale" hidden><label>Tailscale exit node<input name="tailscaleExitNode" maxlength="255" placeholder="e.g. my-linux-box or 100.x.y.z"></label><p class="field-note">Use the machine name or Tailscale IP of the Linux box advertising the exit node. Tailscale must be running on both devices.</p></div><div class="wide provider-fields" data-provider-fields="socks5" hidden><div class="form-grid"><label>SOCKS5 host<input name="socksHost" maxlength="255" placeholder="127.0.0.1"></label><label>Port<input name="socksPort" type="number" min="1" max="65535" placeholder="10473"></label></div><p class="field-note">For Windscribe, enter the IP and port shown under Proxy Gateway while Windscribe is connected.</p></div>'}</div>${provider && (provider.connection?.kind === 'wireguard' || ['proton', 'wireguard', 'custom'].includes(provider.kind)) && !importingProviderServer ? providerServerPool(provider) : ''}<div class="form-actions"><button type="submit" class="primary">${provider ? importingProviderServer ? 'Add server' : 'Save connection' : fromProfile ? 'Add connection' : 'Add provider'}</button></div></form>`;
 }
 function syncProfileDialog(): void {
-  const shouldOpen = editingProfileId !== undefined && !addingProviderFromProfile;
+  const shouldOpen = page === 'Profiles' && editingProfileId !== undefined && !addingProviderFromProfile;
   if (!shouldOpen) {
     const wasOpen = profileDialog.open;
     if (profileDialog.open) profileDialog.close('sync');
@@ -1245,7 +1258,7 @@ app.addEventListener('keydown', event => {
 // Signal Console throughput: reveal the value at the hovered/focused sample
 // point. Delegated on #app because render() rebuilds main.innerHTML. All values
 // are read from the chart's fixed sample data — no polling or network.
-function sparkPoint(spark: SVGElement, offsetX: number): string[] {
+function sparkPoint(spark: SVGElement): string[] {
   return (spark.getAttribute('data-points') ?? '').split(',').filter(Boolean);
 }
 function showSparkTip(spark: SVGElement, index: number, ratio?: number): void {
@@ -1253,14 +1266,16 @@ function showSparkTip(spark: SVGElement, index: number, ratio?: number): void {
   const tip = wrap?.querySelector<HTMLElement>('.spark-tip');
   const value = tip?.querySelector<HTMLElement>('.spark-tip-value');
   const time = tip?.querySelector<HTMLElement>('.spark-tip-time');
-  const points = sparkPoint(spark, 0);
+  const points = sparkPoint(spark);
   const times = (spark.getAttribute('data-times') ?? '').split(',').filter(Boolean);
   if (!tip || !value || !points.length) return;
   const clamped = Math.max(0, Math.min(points.length - 1, index));
   spark.setAttribute('data-spark-index', String(clamped));
+  // Unhide first: the tip is the aria-live region, and changes inside a
+  // [hidden] subtree are never announced.
+  tip.hidden = false;
   value.textContent = `${points[clamped]} Mb/s`;
   if (time && times[clamped]) time.textContent = `${times[clamped]} · sample`;
-  tip.hidden = false;
   // Follow the hovered point in viewport coordinates, then convert to the
   // wrap-relative offset the absolutely-positioned tip uses. A stable width
   // (set in CSS) keeps the measurement and the caret in agreement.
@@ -1279,7 +1294,7 @@ app.addEventListener('pointermove', event => {
   const spark = (event.target as Element).closest?.('svg.spark');
   if (!(spark instanceof SVGElement)) return;
   const rect = spark.getBoundingClientRect();
-  const points = sparkPoint(spark, 0);
+  const points = sparkPoint(spark);
   const ratio = rect.width ? (event.clientX - rect.left) / rect.width : 0;
   showSparkTip(spark, Math.round(Math.max(0, Math.min(1, ratio)) * (points.length - 1)), ratio);
 });
@@ -1291,7 +1306,7 @@ app.addEventListener('pointerout', event => {
 });
 app.addEventListener('focusin', event => {
   const spark = event.target as SVGElement;
-  if (spark instanceof SVGElement && spark.matches?.('svg.spark')) showSparkTip(spark, sparkPoint(spark, 0).length - 1);
+  if (spark instanceof SVGElement && spark.matches?.('svg.spark')) showSparkTip(spark, sparkPoint(spark).length - 1);
 });
 app.addEventListener('focusout', event => {
   const spark = event.target as SVGElement;
@@ -1303,7 +1318,7 @@ app.addEventListener('focusout', event => {
 app.addEventListener('keydown', event => {
   const spark = event.target as SVGElement;
   if (!(spark instanceof SVGElement) || !spark.matches?.('svg.spark')) return;
-  const points = sparkPoint(spark, 0);
+  const points = sparkPoint(spark);
   const tip = spark.closest<HTMLElement>('.spark-wrap')?.querySelector<HTMLElement>('.spark-tip');
   if (!tip) return;
   const storedIndex = Number(spark.getAttribute('data-spark-index'));

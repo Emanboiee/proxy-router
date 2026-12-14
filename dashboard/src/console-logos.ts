@@ -60,11 +60,24 @@ async function detect(domain: string, img: HTMLImageElement): Promise<void> {
   }
 }
 
+/** Replace a broken favicon with a letter avatar instead of a broken-image glyph. */
+function letterAvatar(img: HTMLImageElement): void {
+  const domain = img.dataset.logoDomain ?? '';
+  if (!img.isConnected || !domain) return;
+  const fallback = document.createElement('span');
+  fallback.className = 'fav-letter';
+  fallback.setAttribute('aria-hidden', 'true');
+  fallback.textContent = domain.charAt(0).toUpperCase();
+  img.replaceWith(fallback);
+}
+
 /** Kick off one-time favicon detection for uncached logo images. */
 export function hydrateConsoleLogos(root: ParentNode, skipRemote = false): void {
-  if (skipRemote) return;
   root.querySelectorAll<HTMLImageElement>('img.fav-img[data-logo-domain]').forEach(img => {
     const domain = img.dataset.logoDomain;
-    if (domain) void detect(domain, img);
+    if (!domain) return;
+    img.addEventListener('error', () => letterAvatar(img), { once: true });
+    if (img.complete && img.naturalWidth === 0) letterAvatar(img);
+    if (!skipRemote) void detect(domain, img);
   });
 }

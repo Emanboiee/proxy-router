@@ -45,8 +45,9 @@ test('console Throughput reveals values on hover and keyboard focus', async ({pa
   await spark.press('Escape');
   await expect(tip).toBeHidden();
 
-  // The value node must announce changes so screen-reader users hear arrows.
-  await expect(tip.locator('.spark-tip-value')).toHaveAttribute('aria-live', 'polite');
+  // The tooltip is the live region, and only while it is visible: aria-live
+  // inside a [hidden] subtree is never announced.
+  await expect(tip).toHaveAttribute('aria-live', 'polite');
 
   // Duplicate sample values (58 at i9 and i16) must not break arrow navigation:
   // hovering i16 then ArrowRight advances to i17 (71), not back to i10 (74).
