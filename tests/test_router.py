@@ -389,6 +389,11 @@ class VpnModeTests(unittest.TestCase):
         router._routes = [{"id": "example-com", "domains": ["example.com"], "provider": "proton"}]
         router._port = 2080
         router._vpn = {"address": ["172.19.0.1/30"], "mtu": 1500, "stack": "system"}
+        # Omitted vpn.capture defaults to route capture, which resolves the
+        # routed domains at build time; keep these unit tests off the network.
+        dns = mock.patch.object(router, "_bounded_getaddrinfo", return_value=["203.0.113.7"])
+        dns.start()
+        self.addCleanup(dns.stop)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -890,6 +895,11 @@ class VpnOnRollbackTests(unittest.TestCase):
         router._routes = [{"id": "example-com", "domains": ["example.com"], "provider": "proton"}]
         router._port = 2080
         router._vpn = {"address": ["172.19.0.1/30"], "mtu": 1500, "stack": "system"}
+        # Omitted vpn.capture defaults to route capture, which resolves the
+        # routed domains at build time; keep these unit tests off the network.
+        dns = mock.patch.object(router, "_bounded_getaddrinfo", return_value=["203.0.113.7"])
+        dns.start()
+        self.addCleanup(dns.stop)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -3306,6 +3316,11 @@ class RoutingModeTests(unittest.TestCase):
         router._vpn = {}
         router._routing = {}
         router.set_mode("proxy")  # never inherit tun from another test
+        # Omitted vpn.capture defaults to route capture, which resolves the
+        # routed domains at build time; keep these unit tests off the network.
+        dns = mock.patch.object(router, "_bounded_getaddrinfo", return_value=["203.0.113.7"])
+        dns.start()
+        self.addCleanup(dns.stop)
 
     def tearDown(self):
         router._routing = {}  # never leak a routing mode into later classes
@@ -3954,6 +3969,52 @@ class ConfigDriftCacheTests(unittest.TestCase):
             router.CONFIG_FILE.write_text('{"port": 2080}')
             router._config_drifted()
         self.assertEqual(calls["n"], 2)
+
+    def test_fingerprint_tracks_cooldown_markers(self):
+        # Cooldowns live under state/cooldowns/<provider>/*.until; a stale
+        # state/*.cooldown glob would miss them and keep the drift verdict
+        # cached after a rotation cooled a profile.
+        marker = router.ROOT / "state" / "cooldowns" / "proton" / "a.until"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("1\n")
+        first = router._config_inputs_fingerprint()
+        marker.write_text("9999999999\n")
+        second = router._config_inputs_fingerprint()
+        self.assertNotEqual(first, second)
+
+    def test_fingerprint_tracks_ruleset_files(self):
+        # Selective TUN reads rulesets/*.json, so an edited ruleset must
+        # invalidate the cached drift verdict.
+        ruleset = router.ROOT / "rulesets" / "roblox.json"
+        ruleset.parent.mkdir(parents=True)
+        ruleset.write_text("{}")
+        first = router._config_inputs_fingerprint()
+        ruleset.write_text('{"provider": "cloudflare"}')
+        second = router._config_inputs_fingerprint()
+        self.assertNotEqual(first, second)
+
+    def test_fingerprint_tracks_fallback_records(self):
+        # state/fallback is a directory now; statting the directory itself
+        # misses content edits to a provider's fallback record.
+        record = router.ROOT / "state" / "fallback" / "proton.json"
+        record.parent.mkdir(parents=True)
+        record.write_text("{}")
+        first = router._config_inputs_fingerprint()
+        record.write_text('{"provider": "cloudflare"}')
+        second = router._config_inputs_fingerprint()
+        self.assertNotEqual(first, second)
+
+    def test_successful_reload_clears_drift_cache(self):
+        # Every successful engine_reload() path snapshots last-good, and that
+        # snapshot is when the cached drift verdict stops being true.
+        router._DRIFT_CACHE["fingerprint"] = ("stale",)
+        router._DRIFT_CACHE["drifted"] = True
+        with mock.patch.object(router, "SING_BOX_CONFIG", router.ROOT / "sing-box.json"), \
+                mock.patch.object(router, "LAST_GOOD_FILE", router.ROOT / "last-good.json"):
+            (router.ROOT / "sing-box.json").write_text("{}")
+            router.write_last_good()
+        self.assertIsNone(router._DRIFT_CACHE["fingerprint"])
+        self.assertFalse(router._DRIFT_CACHE["drifted"])
 
 
 class EgressCheckParallelTests(unittest.TestCase):

@@ -3169,9 +3169,7 @@ def build_singbox_config(active_overrides: dict[str, Path] | None = None) -> tup
         # ``route_address_set`` while leaving unmatched destinations on the
         # OS route table. ``auto_route`` must remain enabled on macOS; the
         # selective address-set is what prevents a default-route detour.
-        capture = _vpn.get("capture")
-        if capture is None:
-            capture = "ruleset" if _vpn.get("selective") else "routes"
+        capture = _vpn.get("capture") or ("ruleset" if _vpn.get("selective") else "routes")
         if capture not in ("ruleset", "routes"):
             raise SystemExit("vpn.capture must be 'ruleset' or 'routes'")
         selective = _vpn.get("selective") if capture == "ruleset" else None
@@ -3205,7 +3203,7 @@ def build_singbox_config(active_overrides: dict[str, Path] | None = None) -> tup
             rules.insert(0, {"rule_set": [tag], "outbound": effective_provider})
         else:
             tun["auto_route"] = True
-            if capture == "routes" and _vpn.get("capture") == "routes":
+            if capture == "routes":
                 # Hostnames are not valid TUN route entries. Snapshot the
                 # configured route domains into an inline IP rule-set so
                 # unmatched destinations bypass the TUN entirely.
@@ -3341,6 +3339,8 @@ def write_last_good() -> None:
     validated config, so last-good is always a config the engine HAS RUN (a
     config that fails validation/start is never snapshotted). Atomic write,
     mode 0600, same as every other config write."""
+    # The running config changed, so any cached drift verdict is stale.
+    _DRIFT_CACHE["fingerprint"], _DRIFT_CACHE["drifted"] = None, False
     try:
         content = SING_BOX_CONFIG.read_text()
     except OSError:
@@ -3964,9 +3964,9 @@ def _config_inputs_fingerprint() -> tuple | None:
         config_path = CONFIG_FILE
         st = config_path.stat()
         entries.append((str(config_path), st.st_mtime_ns, st.st_size))
-        for pattern in ("providers/*/*.conf", "state/*.active", "state/*.cooldown",
-                        "state/mode", "state/fallback", "state/egress/*/*.json",
-                        "state/autodetect/*.json"):
+        for pattern in ("providers/*/*.conf", "state/*.active", "state/cooldowns/*/*.until",
+                        "state/mode", "state/fallback/*.json", "state/egress/*/*.json",
+                        "state/autodetect/*.json", "rulesets/*.json"):
             for path in ROOT.glob(pattern):
                 try:
                     st = path.stat()
@@ -4042,7 +4042,7 @@ def engine_ensure(*, allow_network_off: bool = False) -> int:
         if rc == 0:
             route_watcher_start()
             return 0
-        if rc != 0 and _vpn.get("capture") == "routes":
+        if rc != 0 and (_vpn.get("capture") or ("ruleset" if _vpn.get("selective") else "routes")) == "routes":
             # Route-based TUN is explicitly fail-open: remove a dead utun
             # state and leave normal applications on their ordinary routes.
             route_watcher_stop()
@@ -5154,11 +5154,12 @@ def vpn_capture(scope: str) -> int:
         return fail(f"could not write {CONFIG_FILE.name}: {exc}")
     _vpn.clear()
     _vpn.update(vpn)
+    detail = "engine not running; applies on next start"
     if current_mode() == "tun" and engine_alive():
-        rc = engine_reload()
-        if rc != 0:
+        if rc := engine_reload():
             return rc
-    print(f"vpn: capture={scope} (engine not started)")
+        detail = "engine reloaded"
+    print(f"vpn: capture={scope} ({detail})")
     return 0
 
 
@@ -5202,11 +5203,12 @@ def vpn_select_ruleset(name: str) -> int:
         return fail(f"could not write {CONFIG_FILE.name}: {exc}")
     _vpn.clear()
     _vpn.update(vpn)
+    detail = "engine not running; applies on next start"
     if current_mode() == "tun" and engine_alive():
-        rc = engine_reload()
-        if rc != 0:
+        if rc := engine_reload():
             return rc
-    print(f"vpn: ruleset={name} provider={info['provider']} (engine not started)")
+        detail = "engine reloaded"
+    print(f"vpn: ruleset={name} provider={info['provider']} ({detail})")
     return 0
 
 

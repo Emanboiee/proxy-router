@@ -148,6 +148,40 @@ def test_route_capture_uses_resolved_destination_cidrs(tmp_path):
             router.build_singbox_config()
 
 
+def test_legacy_capture_default_still_sets_route_address_set(tmp_path):
+    # ROOT CAUSE: a config that omits vpn.capture predates the capture knob
+    # and means "routes" when no selective ruleset is configured. The TUN
+    # builder normalized that default for ``capture`` but then re-checked
+    # the raw ``_vpn.get("capture")`` before installing route_address_set,
+    # so legacy configs silently got full-capture TUN.
+    router = load_router(tmp_path)
+    profile = tmp_path / "cloudflare.conf"
+    router._providers = {"cloudflare": {}}
+    router._routes = [{
+        "id": "discord", "domains": ["discord.com"], "provider": "cloudflare",
+    }]
+    router._routing = {"mode": "vpn-list", "vpn_domains": ["discord.com"]}
+    router._vpn = {"address": ["172.19.0.1/30"]}  # no capture, no selective
+    router._port = 2080
+    router.current_mode = lambda: "tun"
+    router._usable_profile = lambda name, preferred=None: profile
+    router.parse_wireguard = lambda path: {
+        "type": "wireguard", "tag": "", "address": ["10.0.0.2/32"],
+        "private_key": "secret", "peers": [{"address": "192.0.2.1", "port": 1,
+        "public_key": "public", "allowed_ips": ["0.0.0.0/0"]}],
+    }
+    router.dns_server_for = lambda path: "1.1.1.1"
+    answers = [
+        (router.socket.AF_INET, router.socket.SOCK_STREAM, 6, "", ("162.159.135.232", 443)),
+    ]
+
+    with mock.patch.object(router.socket, "getaddrinfo", return_value=answers):
+        config, _active = router.build_singbox_config()
+
+    tun = config["inbounds"][0]
+    assert tun["route_address_set"] == ["ruleset-routes"]
+
+
 def test_primary_routes_use_runtime_fallback_provider(tmp_path):
     router = load_router(tmp_path)
     proton = tmp_path / "proton.conf"
@@ -601,7 +635,10 @@ def test_tun_mode_keeps_mixed_proxy_listener(tmp_path):
     }
     router.dns_server_for = lambda path: "1.1.1.1"
 
-    config, _active = router.build_singbox_config()
+    # No routes are configured, so route capture has nothing to resolve;
+    # stub the CIDR snapshot to keep this test about inbound wiring.
+    with mock.patch.object(router, "_route_capture_cidrs", return_value=["203.0.113.0/24"]):
+        config, _active = router.build_singbox_config()
     types = [i["type"] for i in config["inbounds"]]
     assert types == ["tun", "mixed"]
     mixed = config["inbounds"][1]
@@ -1967,7 +2004,7 @@ def test_vpn_select_ruleset_rejects_unusable_provider(tmp_path, capsys):
     assert json.loads(router.CONFIG_FILE.read_text())["vpn"]["capture"] == "routes"
 
 
-def test_vpn_select_ruleset_reloads_live_tun(tmp_path):
+def test_vpn_select_ruleset_reloads_live_tun(tmp_path, capsys):
     router = load_router(tmp_path)
     router.CONFIG_FILE.write_text(json.dumps({
         "providers": {"proton": {}}, "vpn": {"capture": "routes"},
@@ -1980,6 +2017,9 @@ def test_vpn_select_ruleset_reloads_live_tun(tmp_path):
 
     assert router.vpn_select_ruleset("roblox") == 0
     assert calls == ["reload"]
+    out = capsys.readouterr().out
+    assert "engine reloaded" in out
+    assert "engine not started" not in out
 
 
 def test_vpn_select_cli_reaches_ruleset_dispatch(tmp_path, monkeypatch):
@@ -2008,3 +2048,36 @@ def test_vpn_capture_cli_reaches_scope_dispatch(tmp_path, monkeypatch):
 
     assert router.main() == 0
     assert seen == ["routes"]
+
+
+def test_vpn_capture_reloads_live_tun_and_reports_it(tmp_path, capsys):
+    router = load_router(tmp_path)
+    router.CONFIG_FILE.write_text(json.dumps({
+        "providers": {"proton": {}}, "vpn": {"capture": "ruleset"},
+    }))
+    router.current_mode = lambda: "tun"
+    router.engine_alive = lambda **kwargs: True
+    calls = []
+    router.engine_reload = lambda: calls.append("reload") or 0
+
+    assert router.vpn_capture("routes") == 0
+    assert calls == ["reload"]
+    out = capsys.readouterr().out
+    assert "engine reloaded" in out
+    assert "engine not started" not in out
+    assert json.loads(router.CONFIG_FILE.read_text())["vpn"]["capture"] == "routes"
+
+
+def test_vpn_capture_reports_when_not_running(tmp_path, capsys):
+    router = load_router(tmp_path)
+    router.CONFIG_FILE.write_text(json.dumps({
+        "providers": {"proton": {}}, "vpn": {"capture": "ruleset"},
+    }))
+    router.current_mode = lambda: "proxy"
+    router.engine_alive = lambda **kwargs: False
+    router.engine_reload = lambda: (_ for _ in ()).throw(AssertionError("must not reload"))
+
+    assert router.vpn_capture("routes") == 0
+    out = capsys.readouterr().out
+    assert "applies on next start" in out
+    assert "engine reloaded" not in out
