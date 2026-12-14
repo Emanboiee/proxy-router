@@ -2,14 +2,26 @@ import {currentMonitor, getCurrentWindow, LogicalSize, PhysicalPosition, primary
 import type {LayoutPreset} from './controller';
 
 interface Rect {x: number; y: number; width: number; height: number}
-const presets = {vertical: {width: 560, height: 820}, horizontal: {width: 1440, height: 900}};
+
+/** Promised inner size of each preset, in logical pixels. */
+export const LAYOUT_PRESETS: Record<LayoutPreset, {width: number; height: number}> = {
+  vertical: {width: 560, height: 820},
+  horizontal: {width: 1440, height: 900},
+};
 
 /** Work area and frame are physical pixels; preset content sizes are logical. */
 export function fitWindowLayout(layout: LayoutPreset, area: Rect, scale: number, frame: {width: number; height: number}, current: Rect): Rect {
   if (![area.x, area.y, area.width, area.height, scale, frame.width, frame.height, current.x, current.y, current.width, current.height].every(Number.isFinite)
     || scale <= 0 || area.width <= frame.width || area.height <= frame.height) throw new Error('Display work area unavailable');
-  const width = Math.max(1, Math.floor(Math.min(presets[layout].width, (area.width - frame.width) / scale)));
-  const height = Math.max(1, Math.floor(Math.min(presets[layout].height, (area.height - frame.height) / scale)));
+  // A sub-pixel remainder cannot hold even a 1px window: fail instead of
+  // returning a size that is guaranteed to overflow the usable area.
+  const availableWidth = (area.width - frame.width) / scale;
+  const availableHeight = (area.height - frame.height) / scale;
+  if (availableWidth < 1 || availableHeight < 1) throw new Error('Display work area unavailable');
+  const preset = LAYOUT_PRESETS[layout];
+  if (!preset) throw new Error('Unknown layout preset');
+  const width = Math.max(1, Math.floor(Math.min(preset.width, availableWidth)));
+  const height = Math.max(1, Math.floor(Math.min(preset.height, availableHeight)));
   const outerWidth = Math.ceil(width * scale) + frame.width;
   const outerHeight = Math.ceil(height * scale) + frame.height;
   return {
