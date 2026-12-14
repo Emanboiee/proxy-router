@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import re
 import time
+from email.utils import parsedate_to_datetime
 
 
 _DNS_ERROR_RE = re.compile(
@@ -21,6 +23,117 @@ _DNS_ERROR_RE = re.compile(
     r"temporary failure in name resolution|could not resolve|servfail)",
     re.IGNORECASE,
 )
+
+# An upstream reset hint is trusted only inside this horizon. A malformed or
+# hostile Retry-After must never park an exit for years; real provider resets
+# observed in the wild reach single-digit hours, so a week is generous.
+MAX_RETRY_AFTER_SECONDS = 7 * 24 * 60 * 60
+
+
+def validated_deadline(deadline, *, now: float) -> int | None:
+    """Accept a future finite reset instant from an upstream response.
+
+    Returns the deadline as whole epoch seconds, or None when it is absent,
+    unparseable, already past, or beyond MAX_RETRY_AFTER_SECONDS. Rejection is
+    not an error: callers fall back to the configured policy duration.
+    """
+    try:
+        deadline = float(deadline)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(deadline) or deadline <= now:
+        return None
+    if deadline - now > MAX_RETRY_AFTER_SECONDS:
+        return None
+    return math.ceil(deadline)
+
+
+def parse_retry_after(value, *, now: float) -> int | None:
+    """Read the HTTP delay-seconds or HTTP-date form of Retry-After.
+
+    The two RFC 9110 shapes mean different things -- a delta measured from
+    now, or an absolute instant -- so this is the single reader that turns
+    header text into an epoch deadline. Absent or malformed values return
+    None; nothing is invented.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        if text.isascii() and text.isdecimal():
+            deadline = now + int(text)
+        else:
+            date = parsedate_to_datetime(text)
+            if date.tzinfo is None:
+                return None
+            deadline = date.timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+    return validated_deadline(deadline, now=now)
+
+
+def extended_seconds(seconds: int, deadline, *, now: float) -> int:
+    """A policy duration, extended (never shortened) by a valid upstream reset."""
+    reset = validated_deadline(deadline, now=now)
+    return max(int(seconds), reset - int(now)) if reset is not None else int(seconds)
+
+
+def response_retry_after(response) -> str | None:
+    """The upstream Retry-After header, or None when the response has none.
+
+    Tolerates headerless transports and test doubles: absence of a header
+    reader means "no deadline", never an error.
+    """
+    headers = getattr(response, "headers", None)
+    getter = getattr(headers, "get", None)
+    if not callable(getter):
+        return None
+    value = getter("Retry-After")
+    return str(value) if value else None
+
+
+# Unit separator: curl's write-out tail is ``<status> <time>`` SEP ``<header>``.
+CURL_HEADER_SEP = "\x1f"
+
+
+def curl_header_value(header: str | None) -> str | None:
+    """One curl write-out header field, or None when curl could not say.
+
+    ``%header{...}`` only expands from curl 8.3.0; older builds echo the
+    placeholder text literally, and that must never become a reset deadline.
+    """
+    value = (header or "").strip()
+    if not value or value.startswith("%"):
+        return None
+    return value
+
+
+def parse_curl_output(out: str) -> tuple[str, int, float | None, str | None]:
+    """Split curl's stdout into ``(body, status, latency_ms, retry_after)``.
+
+    The write-out tail is ``<status> <time>`` SEP ``<header>``; output in the
+    older shape (no separator) keeps the whole tail as metadata and carries no
+    deadline.
+    """
+    status, latency_ms, retry_after = 0, None, None
+    body = out
+    if "\n" in out:
+        body, tail = out.rsplit("\n", 1)
+        meta, _, header = tail.partition(CURL_HEADER_SEP)
+        retry_after = curl_header_value(header)
+        parts = meta.split()
+        if parts and parts[0].isdigit():
+            status = int(parts[0])
+            if len(parts) > 1:
+                try:
+                    latency_ms = round(float(parts[1]) * 1000.0, 2)
+                except ValueError:
+                    latency_ms = None
+        else:
+            body = out
+    return body, status, latency_ms, retry_after
 
 
 def transport_reason(error_text: object) -> str:
