@@ -91,6 +91,10 @@ struct LiveReading {
 #[derive(Default)]
 struct LiveStatus {
     reading: Mutex<LiveReading>,
+    /// Last published engine state (`None` before the first reading), so a
+    /// fast down reading can be re-verified through the full status without
+    /// probing on every poll.
+    last_seen_up: Mutex<Option<bool>>,
 }
 
 impl LiveStatus {
@@ -103,6 +107,29 @@ impl LiveStatus {
                 detail,
                 at: Some(Instant::now()),
             };
+        }
+    }
+
+    /// Whether this fast reading needs the full (probe-running) status.
+    ///
+    /// A poisoned lock reads as "unknown", which re-verifies rather than
+    /// silently trusting a fast-only down reading.
+    fn should_recheck(&self, fast: &Result<Value, String>) -> bool {
+        let last_seen_up = self.last_seen_up.lock().ok().and_then(|seen| *seen);
+        match fast {
+            Ok(status) => controller::needs_full_recheck(status, last_seen_up),
+            Err(_) => last_seen_up != Some(false),
+        }
+    }
+
+    /// Remember the engine state of the reading that was actually published.
+    fn note_published(&self, result: &Result<Value, String>) {
+        let up = match result {
+            Ok(status) => controller::seen_up(status),
+            Err(_) => false,
+        };
+        if let Ok(mut seen) = self.last_seen_up.lock() {
+            *seen = Some(up);
         }
     }
 
@@ -210,8 +237,23 @@ fn refresh_live_status<R: Runtime>(
     let result = if full {
         controller::live_status(&root)
     } else {
-        controller::live_status_fast(&root)
+        let fast = controller::live_status_fast(&root);
+        // --fast skips the elevation/launchd probes, so a helper-managed TUN
+        // engine looks down. Re-verify down transitions through the full
+        // status (the Python tray does the same) instead of probing every poll.
+        let recheck = app
+            .try_state::<LiveStatus>()
+            .map(|live| live.should_recheck(&fast))
+            .unwrap_or(false);
+        if recheck {
+            controller::live_status(&root)
+        } else {
+            fast
+        }
     };
+    if let Some(live) = app.try_state::<LiveStatus>() {
+        live.note_published(&result);
+    }
     let state = controller::state_for_result(&result).to_string();
     let (payload, detail) = match result {
         Ok(value) => (Some(value), None),
@@ -325,7 +367,9 @@ fn run_router_action<R: Runtime>(app: AppHandle<R>, action: String) -> Result<St
     let root = controller::router_root();
     let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
     let output = controller::run_controller(&root, &borrowed)?;
-    refresh_live_status(&app, false);
+    // A mutation may have brought up a helper-managed TUN engine that --fast
+    // cannot see; verify once through the full status like the Python tray.
+    refresh_live_status(&app, true);
     Ok(output)
 }
 
@@ -345,7 +389,7 @@ fn apply_preset(app: AppHandle, name: String) -> Result<String, String> {
     let root = controller::router_root();
     let applied = controller::run_controller(&root, &["setup", "--preset", &name])?;
     controller::run_controller(&root, &["reload"])?;
-    refresh_live_status(&app, false);
+    refresh_live_status(&app, true);
     Ok(applied)
 }
 
@@ -389,7 +433,9 @@ fn select_ruleset(app: AppHandle, name: String) -> Result<String, String> {
     // interpreter via controller::run_controller_with_python - no shell and no
     // arbitrary argv from the webview.
     let output = controller::run_controller(&root, &borrowed)?;
-    refresh_live_status(&app, false);
+    // A mutation may have brought up a helper-managed TUN engine that --fast
+    // cannot see; verify once through the full status like the Python tray.
+    refresh_live_status(&app, true);
     Ok(output)
 }
 
@@ -842,7 +888,7 @@ fn switch_dashboard_server(app: AppHandle, provider_id: String, server: String) 
         vec!["rotate", provider_id.as_str(), "--to", server.as_str()]
     };
     let result = controller::run_controller(&root, &args);
-    refresh_live_status(&app, false);
+    refresh_live_status(&app, true);
     result
 }
 
@@ -986,7 +1032,7 @@ fn main() {
                                 if let Err(error) = set_routing_mode(mode) {
                                     eprintln!("tray routing mode failed: {error}");
                                 }
-                                refresh_live_status(&handle, false);
+                                refresh_live_status(&handle, true);
                             });
                         }
                         action => {
@@ -1164,6 +1210,31 @@ mod tests {
         assert_eq!(payload, None);
         assert_eq!(detail.as_deref(), Some("controller unavailable"));
         assert!(age.is_some());
+    }
+
+    #[test]
+    fn live_status_rechecks_only_down_transitions() {
+        let live = LiveStatus::default();
+        let up = Ok(serde_json::json!({"up": true}));
+        let down = Ok(serde_json::json!({"up": false, "error": null}));
+        let error: Result<Value, String> = Err("controller exited 1".to_string());
+
+        // First reading is down: verify once (helper-managed TUN at launch).
+        assert!(live.should_recheck(&down));
+        live.note_published(&down);
+        // Steady-state down does not probe again.
+        assert!(!live.should_recheck(&down));
+
+        live.note_published(&up);
+        assert!(!live.should_recheck(&up));
+        // up -> down and up -> error both re-verify.
+        assert!(live.should_recheck(&down));
+        assert!(live.should_recheck(&error));
+
+        // A down/error reading that was already down stays fast-only.
+        live.note_published(&error);
+        assert!(!live.should_recheck(&error));
+        assert!(!live.should_recheck(&down));
     }
 
     #[test]
