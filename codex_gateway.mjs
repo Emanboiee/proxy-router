@@ -1,8 +1,24 @@
 import http from 'node:http';
 import https from 'node:https';
 import { readFileSync } from 'node:fs';
-import { pipeline } from 'node:stream';
 import { pathToFileURL } from 'node:url';
+
+// The relay's recovery window (model_relay.py --retry-window, default 180 s)
+// bounds how long the model path may spend recovering an upstream. The
+// gateway's upstream idle timeout must not be shorter than that window or it
+// cuts streams the relay is still recovering, so both derive from one value.
+// Override per deployment with config.upstream_idle_timeout_ms.
+export const RECOVERY_WINDOW_MS = 180_000;
+export const DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS = RECOVERY_WINDOW_MS;
+
+export function upstreamIdleTimeout(config) {
+  const value = config.upstream_idle_timeout_ms;
+  if (value === undefined) return DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS;
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error('upstream_idle_timeout_ms must be a finite positive number of milliseconds');
+  }
+  return value;
+}
 
 const HOP_HEADERS = new Set([
   'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
@@ -44,33 +60,69 @@ async function readBody(req) {
 }
 
 // Forward bytes as they arrive, including SSE and upstream error/Retry-After headers.
-function forward(req, res, target, body, headers, log, model) {
+// An idle gap ends the client message cleanly instead of aborting it mid-event.
+function forward(req, res, target, body, headers, log, model, idleTimeoutMs) {
   const started = Date.now();
   const transport = target.protocol === 'https:' ? https : http;
-  const upstream = transport.request(target, { method: req.method, headers }, function (response) {
-    log({ event: 'upstream_headers', model, status: response.statusCode });
-    res.writeHead(response.statusCode, cleanHeaders(response.headers));
-    pipeline(response, res, function (error) {
-      log({ model, status: response.statusCode, elapsed_ms: Date.now() - started, interrupted: Boolean(error) });
+  let response = null;
+  let interrupted = false;
+  res.on('error', function () {}); // client aborts are handled through 'close'
+
+  function recordInterruption(status, code) {
+    if (interrupted) return;
+    interrupted = true;
+    log({ model, status, elapsed_ms: Date.now() - started, interrupted: true, code });
+  }
+
+  const upstream = transport.request(target, { method: req.method, headers }, function (upstreamResponse) {
+    response = upstreamResponse;
+    log({ event: 'upstream_headers', model, status: upstreamResponse.statusCode });
+    res.writeHead(upstreamResponse.statusCode, cleanHeaders(upstreamResponse.headers));
+    upstreamResponse.pipe(res);
+    upstreamResponse.on('error', function () {}); // surfaced through the request and timeout paths
+    upstreamResponse.on('end', function () {
+      if (!interrupted) {
+        log({ model, status: upstreamResponse.statusCode, elapsed_ms: Date.now() - started, interrupted: false });
+      }
     });
   });
-  upstream.setTimeout(120_000, function () {
-    upstream.destroy(new Error('Upstream idle timeout'));
+
+  // A gap shorter than the relay recovery window is still recoverable upstream,
+  // so the gateway must not cut it.
+  upstream.setTimeout(idleTimeoutMs, function () {
+    if (res.writableEnded || res.destroyed) return; // response completed or client left
+    if (!response) {
+      upstream.destroy(new Error('Upstream idle timeout'));
+      return;
+    }
+    // Stop forwarding, finish the client message with a terminal chunk, then
+    // drop the upstream socket: the client sees EOF and can retry, not truncation.
+    response.unpipe(res);
+    if (!res.writableEnded) res.end();
+    response.destroy();
+    recordInterruption(response.statusCode, 'upstream_idle_timeout');
   });
+
   upstream.on('error', function (error) {
     if (res.destroyed) return;
-    if (res.headersSent) res.destroy();
-    else jsonResponse(res, 502, { error: { message: 'Selected model upstream unavailable', type: 'upstream_error' } });
-    log({ model, status: 502, elapsed_ms: Date.now() - started, code: error.code || 'upstream_error' });
+    if (res.headersSent) {
+      if (!res.writableEnded) res.end();
+    } else {
+      jsonResponse(res, 502, { error: { message: 'Selected model upstream unavailable', type: 'upstream_error' } });
+    }
+    recordInterruption(502, error.code || 'upstream_error');
   });
+
   res.on('close', function () {
     if (!res.writableFinished) upstream.destroy();
   });
+
   upstream.end(body);
 }
 
 export function createGateway(config, log = function () {}) {
   const catalog = JSON.parse(readFileSync(config.catalog_path, 'utf8'));
+  const idleTimeoutMs = upstreamIdleTimeout(config);
   const base = new URL(config.openai_base_url);
   const insecure = config.allow_insecure_upstream === true;
   if (
@@ -122,7 +174,7 @@ export function createGateway(config, log = function () {}) {
       headers['content-length'] = body.length;
       const target = new URL(base.href.replace(/\/$/, '') + url.pathname.slice('/v1'.length));
       log({ event: 'request', model });
-      forward(req, res, target, body, headers, log, model);
+      forward(req, res, target, body, headers, log, model, idleTimeoutMs);
     } catch (error) {
       if (!res.destroyed && !res.headersSent) {
         jsonResponse(res, error.status || 500, { error: { message: 'Gateway could not process the request' } });

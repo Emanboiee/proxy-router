@@ -1,10 +1,43 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createGateway, upstreamHeaders } from '../codex_gateway.mjs';
+import {
+  createGateway, upstreamHeaders, upstreamIdleTimeout,
+  DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS, RECOVERY_WINDOW_MS,
+} from '../codex_gateway.mjs';
+
+// Gateway in front of a harness upstream, torn down with the test.
+async function startGateway(t, upstreamHandler, config = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'codex-gateway-timeout-'));
+  const catalogPath = join(dir, 'models.json');
+  writeFileSync(catalogPath, JSON.stringify({ models: [{ slug: 'gpt-codex' }] }));
+  const upstream = http.createServer(upstreamHandler);
+  await new Promise(function (resolve) { upstream.listen(0, '127.0.0.1', resolve); });
+  const gateway = createGateway({
+    catalog_path: catalogPath,
+    openai_base_url: `http://127.0.0.1:${upstream.address().port}/openai`,
+    allow_insecure_upstream: true,
+    ...config,
+  });
+  await new Promise(function (resolve) { gateway.listen(0, '127.0.0.1', resolve); });
+  t.after(function () {
+    gateway.closeAllConnections(); gateway.close();
+    upstream.closeAllConnections(); upstream.close();
+    rmSync(dir, { recursive: true });
+  });
+  return `http://127.0.0.1:${gateway.address().port}`;
+}
+
+function postModel(base) {
+  return fetch(base + '/v1/responses', {
+    method: 'POST',
+    headers: { authorization: 'Bearer caller-token', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'gpt-codex', input: 'ready' }),
+  });
+}
 
 test('catalog, single upstream routing, credential handling, streaming, and errors', async function (t) {
   const dir = mkdtempSync(join(tmpdir(), 'codex-gateway-test-'));
@@ -139,4 +172,63 @@ test('upstream URL policy and Authorization stripping by protocol', function () 
   } finally {
     rmSync(dir, { recursive: true });
   }
+});
+
+test('upstream idle timeout defaults to the relay recovery window', function () {
+  assert.equal(DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS, RECOVERY_WINDOW_MS);
+  assert.equal(upstreamIdleTimeout({}), RECOVERY_WINDOW_MS);
+  // The relay window is the source of truth; fail when either side drifts.
+  const routerSource = readFileSync(new URL('../router.py', import.meta.url), 'utf8');
+  const relayWindow = routerSource.match(/relay\.add_argument\("--retry-window", type=int, default=(\d+)/);
+  assert.ok(relayWindow, 'router.py must define the relay retry window default');
+  assert.equal(Number(relayWindow[1]) * 1000, RECOVERY_WINDOW_MS);
+});
+
+test('upstream idle timeout must be finite and positive', function () {
+  for (const value of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 'soon']) {
+    assert.throws(() => upstreamIdleTimeout({ upstream_idle_timeout_ms: value }), /finite positive/);
+  }
+  assert.equal(upstreamIdleTimeout({ upstream_idle_timeout_ms: 250 }), 250);
+});
+
+test('a stream gap shorter than the idle timeout is not cut', async function (t) {
+  const base = await startGateway(t, function (req, res) {
+    req.resume();
+    req.on('end', function () {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"type":"response.created"}\n\n');
+      setTimeout(function () { res.end('data: {"type":"response.completed"}\n\n'); }, 150);
+    });
+  }, { upstream_idle_timeout_ms: 1000 });
+  const response = await postModel(base);
+  assert.equal(response.status, 200);
+  const text = await response.text();
+  assert.match(text, /response\.created/);
+  assert.match(text, /response\.completed/);
+});
+
+test('an idle gap ends the client response cleanly instead of truncating it', async function (t) {
+  const base = await startGateway(t, function (req, res) {
+    req.resume();
+    req.on('end', function () {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"type":"response.created"}\n\n');
+      // Never end: the gateway idle timeout must finish this response.
+    });
+  }, { upstream_idle_timeout_ms: 150 });
+  const response = await postModel(base);
+  assert.equal(response.status, 200);
+  // A clean EOF resolves text(); an aborted socket would reject here.
+  const text = await response.text();
+  assert.match(text, /response\.created/);
+  assert.doesNotMatch(text, /response\.completed/);
+});
+
+test('an upstream that never sends headers times out as a 502', async function (t) {
+  const base = await startGateway(t, function (req) { req.resume(); }, { upstream_idle_timeout_ms: 100 });
+  const response = await postModel(base);
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), {
+    error: { message: 'Selected model upstream unavailable', type: 'upstream_error' },
+  });
 });
