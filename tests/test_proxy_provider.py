@@ -314,8 +314,10 @@ def test_dead_proxy_fails_over_without_disturbing_other_providers(tmp_path, monk
     config, _selected = router.build_singbox_config()
 
     # The failed proxy lane is parked: its routes follow the fallback ...
-    assert [e["tag"] for e in config["endpoints"]] == ["proton"]
-    assert [o.get("tag") for o in config["outbounds"]] == ["direct"]
+    assert [e["tag"] for e in config["endpoints"]
+            if not e["tag"].startswith("probe-")] == ["proton"]
+    assert [o.get("tag") for o in config["outbounds"]
+            if not str(o.get("tag")).startswith("probe-")] == ["direct"]
     rules = config["route"]["rules"]
     assert {"outbound": "proton", "domain_suffix": ["school.example"]} in rules
     assert {"outbound": "proton", "domain_suffix": ["opencode.ai"]} in rules
@@ -349,7 +351,8 @@ def test_effective_mapping_follows_nested_chain_through_proxy(tmp_path):
     assert router._effective_route_provider("warp-proxy") == "proton2"
     config, _selected = router.build_singbox_config()
 
-    assert [e["tag"] for e in config["endpoints"]] == ["proton2"]
+    assert [e["tag"] for e in config["endpoints"]
+            if not e["tag"].startswith("probe-")] == ["proton2"]
     assert {"outbound": "proton2", "domain_suffix": ["school.example"]} in config["route"]["rules"]
 
 

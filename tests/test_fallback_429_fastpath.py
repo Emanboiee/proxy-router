@@ -49,7 +49,9 @@ def test_force_restore_commits_on_first_probe(tmp_path, monkeypatch):
 def test_normal_restore_still_requires_two_wins(tmp_path, monkeypatch):
     r = _setup(tmp_path, monkeypatch)
     _marker(tmp_path, successes=0)
-    rc = r.restore_fallback("proton", "opencode.ai", automatic=True)
+    # A deliberate restore still needs two wins; an automatic one without a
+    # probe path now defers instead (pinned in test_fallback_restore.py).
+    rc = r.restore_fallback("proton", "opencode.ai")
     assert rc == 1, "normal restore must still require a second win"
     assert r.active_fallback("proton") == "cloudflare"
 
