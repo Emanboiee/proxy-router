@@ -596,3 +596,128 @@ def test_reconcile_tolerates_non_dict_provider_spec():
     config = {"routes": [], "providers": {"broken": "not-a-dict"}}
     manager._reconcile_probe_routes(config)  # must not raise
     assert config["providers"]["broken"] == "not-a-dict"
+
+
+def _country_pool(root, config, files):
+    config_at(root, config)
+    directory = root / "providers" / "proton"
+    directory.mkdir(parents=True)
+    for name, header in files.items():
+        (directory / f"{name}.conf").write_text(WIREGUARD + (f"# country: {header}\n" if header else ""))
+
+
+def test_country_pin_saves_clears_and_validates_installed_exits(tmp_path):
+    _country_pool(tmp_path, {"proton": {"directory": "providers/proton"},
+                             "warp": {"socks5": {"host": "127.0.0.1", "port": 2181}}},
+                  {"15-US-1": "", "22-DE-2": "", "wg-no-free-7": ""})
+    result = manager.save_country_preference(tmp_path, "proton", "us")
+    assert json.loads((tmp_path / "router.json").read_text())["providers"]["proton"]["country"] == "US"
+    provider = next(p for p in result["providers"] if p["id"] == "proton")
+    assert provider["preferredCountry"] == "US"
+    assert provider["serverCountries"] == {"15-US-1": "US", "22-DE-2": "DE"}
+    assert provider["capabilities"]["countrySelection"] is True
+
+    for bad in ("FR", "ZZ", "USA"):
+        with pytest.raises(manager.DashboardError):
+            manager.save_country_preference(tmp_path, "proton", bad)
+    with pytest.raises(manager.DashboardError):
+        manager.save_country_preference(tmp_path, "warp", "US")
+    assert json.loads((tmp_path / "router.json").read_text())["providers"]["proton"]["country"] == "US"
+
+    cleared = manager.save_country_preference(tmp_path, "proton", None)
+    provider = next(p for p in cleared["providers"] if p["id"] == "proton")
+    assert provider["preferredCountry"] is None
+    assert "country" not in json.loads((tmp_path / "router.json").read_text())["providers"]["proton"]
+    manager.save_country_preference(tmp_path, "proton", "DE")
+    manager.save_country_preference(tmp_path, "proton", "auto")
+    assert "country" not in json.loads((tmp_path / "router.json").read_text())["providers"]["proton"]
+
+
+def test_server_preference_updates_and_clears_country_pin(tmp_path):
+    _country_pool(tmp_path, {"proton": {"directory": "providers/proton"}},
+                  {"15-US-1": "", "22-DE-2": "", "wg-no-free-7": ""})
+    (tmp_path / "state").mkdir(exist_ok=True)
+    (tmp_path / "state" / "proton.active").write_text("15-US-1")
+
+    result = manager.save_server_preference(tmp_path, "proton", "22-DE-2")
+    assert json.loads((tmp_path / "router.json").read_text())["providers"]["proton"]["country"] == "DE"
+    assert (tmp_path / "state" / "proton.active").read_text() == "15-US-1"
+    assert next(p for p in result["providers"] if p["id"] == "proton")["preferredCountry"] == "DE"
+
+    manager.save_server_preference(tmp_path, "proton", "wg-no-free-7")
+    assert "country" not in json.loads((tmp_path / "router.json").read_text())["providers"]["proton"]
+
+
+def test_manage_server_clears_stale_country_pin_only_when_last_exit_leaves(tmp_path):
+    _country_pool(tmp_path, {"proton": {"directory": "providers/proton"}},
+                  {"15-US-1": "", "22-DE-2": "", "30-FR-3": ""})
+    (tmp_path / "state").mkdir(exist_ok=True)
+    (tmp_path / "state" / "proton.active").write_text("22-DE-2")
+    manager.save_country_preference(tmp_path, "proton", "US")
+
+    manager.manage_server(tmp_path, "proton", "30-FR-3")
+    assert json.loads((tmp_path / "router.json").read_text())["providers"]["proton"]["country"] == "US"
+    manager.manage_server(tmp_path, "proton", "15-US-1")
+    assert "country" not in json.loads((tmp_path / "router.json").read_text())["providers"]["proton"]
+    restored = manager.manage_server(tmp_path, "proton", "15-US-1", restore=True)
+    assert next(p for p in restored["providers"] if p["id"] == "proton")["preferredCountry"] is None
+
+
+def test_exit_map_aggregates_countries_health_and_fallbacks(tmp_path):
+    import time
+    _country_pool(tmp_path, {"proton": {"directory": "providers/proton"},
+                             "backup": {"directory": "providers/backup"}},
+                  {"15-US-1": "", "15-US-2": "", "15-US-3": "", "15-US-4": "", "22-DE-1": ""})
+    (tmp_path / "providers" / "backup").mkdir(parents=True)
+    (tmp_path / "providers" / "backup" / "40-US-9.conf").write_text(WIREGUARD)
+    config = json.loads((tmp_path / "router.json").read_text())
+    config["providers"]["proton"]["country"] = "FR"
+    (tmp_path / "router.json").write_text(json.dumps(config))
+    (tmp_path / "state").mkdir(exist_ok=True)
+    (tmp_path / "state" / "proton.active").write_text("15-US-2")
+    egress = tmp_path / "state" / "egress" / "proton"
+    egress.mkdir(parents=True)
+    now = int(time.time())
+    (egress / "15-US-1.json").write_text(json.dumps({"ok": True, "latency_ms": 42.25}))
+    (egress / "15-US-2.json").write_text(json.dumps({"ok": True, "latency_ms": 88}))
+    (egress / "15-US-3.json").write_text(json.dumps({"ok": False, "blocked": True, "blocked_until": now + 600}))
+    (egress / "15-US-4.json").write_text(json.dumps({"ok": True, "latency_ms": 30}))
+    cooldowns = tmp_path / "state" / "cooldowns" / "proton"
+    cooldowns.mkdir(parents=True)
+    (cooldowns / "15-US-4.until").write_text(str(now + 60))
+
+    result = manager.exit_map(tmp_path)
+    by_code = {item["code"]: item for item in result["countries"]}
+    assert set(by_code) == {"US", "DE"}
+    us = by_code["US"]
+    assert us["name"] == "United States"
+    assert us["serverCount"] == 5
+    assert us["providers"] == ["backup", "proton"]
+    assert us["pinned"] is False and us["active"] is True
+    assert us["healthy"] == 2
+    assert us["blocked"] == 1
+    assert us["cooled"] == 1
+    assert us["bestLatencyMs"] == 42.2
+    de = by_code["DE"]
+    assert de["serverCount"] == 1 and de["healthy"] == 0 and de["bestLatencyMs"] is None
+
+    providers = {item["id"]: item for item in result["providers"]}
+    assert providers["proton"]["pinnedCountry"] == "FR"
+    assert providers["proton"]["fallback"] is True
+    assert providers["proton"]["activeServer"] == "15-US-2"
+    assert providers["proton"]["activeCountry"] == "US"
+    assert providers["backup"]["fallback"] is False
+
+
+def test_dashboard_cli_parses_exit_map_and_country_preference():
+    import argparse
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="cmd")
+    manager.configure_parser(sub)
+    args = parser.parse_args(["dashboard", "exit-map"])
+    assert args.dashboard_action == "exit-map"
+    args = parser.parse_args(["dashboard", "country-preference", "--id", "proton", "--country", "US"])
+    assert args.dashboard_action == "country-preference"
+    assert args.id == "proton" and args.country == "US"
+    args = parser.parse_args(["dashboard", "country-preference", "--id", "proton"])
+    assert args.country == ""

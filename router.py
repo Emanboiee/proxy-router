@@ -49,6 +49,7 @@ import domain_autodetect
 import engine
 import autodetect_refresh
 import egress
+import geo
 import net_safety
 import provider_lifecycle
 import selective_tun
@@ -668,6 +669,8 @@ def load_config() -> int:
         return fail(f"bad {CONFIG_FILE.name}: provider names/entries are invalid")
     normalized_fallbacks: dict[str, list[str]] = {}
     for name, entry in providers.items():
+        if entry.get("country") is not None and not geo.valid_country_pin(entry["country"]):
+            return fail(f"bad {CONFIG_FILE.name}: provider '{name}' country must be 'auto' or a two-letter ISO code")
         if "fail_open_direct" in entry and not isinstance(entry["fail_open_direct"], bool):
             return fail(f"bad {CONFIG_FILE.name}: fail_open_direct must be a boolean")
         directory = entry.get("directory", f"providers/{name}")
@@ -957,7 +960,7 @@ def provider_dir(name: str) -> Path:
 
 
 def provider_files(name: str) -> list[Path]:
-    return sorted(provider_dir(name).glob("*.conf"))
+    return geo.filter_profiles(sorted(provider_dir(name).glob("*.conf")), _providers.get(name))
 
 
 def is_cooled_down(name: str, profile: Path) -> bool:

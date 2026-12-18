@@ -26,6 +26,7 @@ export function connectionControls(providers: Provider[], selected: string, busy
         <button type="button" data-action="switch-server" ${busy || !connected ? 'disabled' : ''}>Switch now</button>
       </div>
       <p class="muted server-hint">Saving keeps the current connection. Switch now applies the choice; automatic recovery can choose another server.</p>
+      ${provider.capabilities?.countrySelection ? `<p class="muted server-hint">Country pin: ${provider.preferredCountry ? esc(provider.preferredCountry) : 'Automatic · any country'}. <a class="text-link" href="#world">Choose on the world map →</a></p>` : ''}
       <button type="button" class="text-link" data-action="manage-servers" ${disabled}>Browse ${provider.servers.length} installed servers →</button>`;
   } else {
     const hint = provider.capabilities?.reconnect

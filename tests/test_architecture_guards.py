@@ -19,6 +19,7 @@ LEAF_MODULES = (
     "singbox.py",
     "state.py",
     "egress.py",
+    "geo.py",
     "config_schema.py",
     "domain_autodetect.py",
     "worker_lock.py",

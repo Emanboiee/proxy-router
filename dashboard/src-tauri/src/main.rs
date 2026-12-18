@@ -828,6 +828,41 @@ fn save_server_preference(provider_id: String, server: String) -> Result<Value, 
 }
 
 #[tauri::command]
+fn get_exit_map() -> Result<Value, String> {
+    dashboard_json(&["dashboard", "exit-map"])
+}
+
+/// Pin a provider to one country's exits, then rotate only when the engine is
+/// live and the current exit is outside the pin. Clearing the pin never
+/// disturbs a working connection.
+#[tauri::command]
+fn set_provider_country(app: AppHandle, provider_id: String, country: Option<String>) -> Result<Value, String> {
+    let pin = country.unwrap_or_default();
+    let state = dashboard_json(&["dashboard", "country-preference", "--id", &provider_id, "--country", &pin])?;
+    let root = controller::router_root();
+    if controller::live_status_fast(&root)?.get("up").and_then(Value::as_bool) != Some(true) {
+        return Ok(state);
+    }
+    let row = state.get("providers").and_then(Value::as_array)
+        .and_then(|rows| rows.iter().find(|row| row.get("id").and_then(Value::as_str) == Some(provider_id.as_str())));
+    let Some(row) = row else { return Ok(state); };
+    let Some(pinned) = row.get("preferredCountry").and_then(Value::as_str) else { return Ok(state); };
+    let countries = row.get("serverCountries").and_then(Value::as_object);
+    if !countries.is_some_and(|map| map.values().any(|code| code.as_str() == Some(pinned))) {
+        return Ok(state);
+    }
+    let active = row.get("server").and_then(Value::as_str);
+    let active_country = active.and_then(|server| countries.and_then(|map| map.get(server)).and_then(Value::as_str));
+    if active_country == Some(pinned) {
+        return Ok(state);
+    }
+    let result = controller::run_controller(&root, &["rotate", provider_id.as_str()]);
+    refresh_live_status(&app, false);
+    result?;
+    dashboard_json(&["dashboard", "state"])
+}
+
+#[tauri::command]
 fn switch_dashboard_server(app: AppHandle, provider_id: String, server: String) -> Result<String, String> {
     // Persist/validate against current inventory before passing an exact ID to
     // the existing rotation path, which handles cooldowns, probes and rollback.
@@ -1052,6 +1087,8 @@ fn main() {
             manage_dashboard_server,
             save_server_preference,
             switch_dashboard_server,
+            get_exit_map,
+            set_provider_country,
             set_tray_status,
             preview_navigation_done,
             preview_rendered

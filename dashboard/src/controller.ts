@@ -34,7 +34,23 @@ export interface Profile {
 export interface Provider {
   id: string; name: string; kind: ProviderKind;
   status: 'healthy' | 'degraded' | 'offline' | 'unknown'; latency: number | null;
-  server: string; servers: string[]; removedServers?: string[]; preferredServer?: string | null; capabilities?: { serverSelection: boolean; reconnect: boolean }; connection?: ProviderConnection; startup?: ProviderStartup;
+  server: string; servers: string[]; removedServers?: string[]; preferredServer?: string | null; preferredCountry?: string | null; serverCountries?: Record<string, string>; capabilities?: { serverSelection: boolean; reconnect: boolean; countrySelection?: boolean }; connection?: ProviderConnection; startup?: ProviderStartup;
+}
+
+/** One country's installed exits, aggregated across WireGuard providers. */
+export interface ExitCountry {
+  code: string; name: string; lat: number; lon: number; flag: string;
+  serverCount: number; providers: string[]; pinned: boolean; active: boolean;
+  healthy: number; blocked: number; cooled: number; bestLatencyMs: number | null;
+}
+
+export interface ExitMapProvider {
+  id: string; name: string; kind: ProviderKind; pinnedCountry: string | null; fallback: boolean;
+  activeServer: string | null; activeCountry: string | null; serverCount: number; unknownCountries: number;
+}
+
+export interface ExitMap {
+  generatedAt: number; countries: ExitCountry[]; providers: ExitMapProvider[];
 }
 export interface ThemeSettings {
   scheme: Scheme; accent: Accent; density: Density; layout: LayoutPreset; contrast: 'standard' | 'high'; motionSpeed: MotionSpeed; reducedMotion: boolean;
@@ -454,6 +470,15 @@ export async function removeRoute(id: string): Promise<void> {
 
 export function reportNavigationDone(atMs: number): void { if (isTauri()) void invoke('preview_navigation_done', { atMs }).catch(() => {}); }
 export function reportPreviewFrame(atMs?: number): void { if (isTauri()) void invoke('preview_rendered', { atMs: atMs ?? null }).catch(() => {}); }
+
+export async function getExitMap(): Promise<ExitMap> {
+  if (!isTauri()) throw new Error('The country map uses installed exits in the desktop app');
+  return await invoke<ExitMap>('get_exit_map');
+}
+
+export async function setProviderCountry(providerId: string, country: string | null): Promise<DashboardState> {
+  return await invoke<DashboardState>('set_provider_country', { providerId, country });
+}
 
 export async function saveServerPreference(providerId: string, server: string): Promise<DashboardState> {
   return await invoke<DashboardState>("save_server_preference", { providerId, server });

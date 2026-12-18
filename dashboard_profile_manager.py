@@ -23,6 +23,7 @@ import sys
 import tempfile
 import time
 import uuid
+import geo
 import provider_lifecycle
 import worker_lock
 from pathlib import Path
@@ -416,6 +417,7 @@ def _provider_rows(root: Path, config: dict[str, Any], store: dict[str, Any]) ->
                 files = []
         kind = saved.get("kind") or ("socks5" if isinstance(spec.get("socks5"), dict) else "wireguard" if spec.get("directory") else "custom")
         server_ids = [file.stem for file in files if file.is_file()]
+        server_countries = {file.stem: code for file in files if file.is_file() and (code := geo.profile_country(file))}
         try:
             active = (root / "state" / f"{provider_id}.active").read_text().strip()
         except OSError:
@@ -441,7 +443,9 @@ def _provider_rows(root: Path, config: dict[str, Any], store: dict[str, Any]) ->
             "servers": server_ids if not proxy else [],
             "removedServers": sorted(file.stem for file in (provider_path / ".removed").glob("*.conf") if file.is_file()) if not proxy and files else [],
             "preferredServer": preferred,
-            "capabilities": {"serverSelection": bool(server_ids) and not proxy, "reconnect": proxy},
+            "preferredCountry": geo.normalize_pin(spec.get("country")) if not proxy else None,
+            "serverCountries": server_countries if not proxy else {},
+            "capabilities": {"serverSelection": bool(server_ids) and not proxy, "countrySelection": bool(server_ids) and not proxy, "reconnect": proxy},
             "serverCount": len(server_ids),
             "connection": ({"kind": "socks5", "host": spec["socks5"].get("host", ""), "port": spec["socks5"].get("port")} if proxy else
                            {"kind": "wireguard", "fileName": files[0].name if files else "", "endpoint": endpoint}),
@@ -951,9 +955,121 @@ def delete_provider(root: Path, provider_id: str) -> dict[str, Any]:
     return state(root)
 
 
+def _world_egress(root: Path, provider_id: str, server: str) -> dict:
+    path = root / "state" / "egress" / provider_id / f"{server}.json"
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _world_cooldown(root: Path, provider_id: str, server: str, now: int) -> bool:
+    path = root / "state" / "cooldowns" / provider_id / f"{server}.until"
+    try:
+        return int(path.read_text().strip()) > now
+    except (OSError, ValueError):
+        return False
+
+
+def exit_map(root: Path) -> dict[str, Any]:
+    """Aggregate installed exits by country for the world-map selector."""
+    root = Path(root).resolve()
+    config, store = _read_config(root), _read_store(root)
+    now = int(time.time())
+    countries: dict[str, dict[str, Any]] = {}
+    providers: list[dict[str, Any]] = []
+    for row in _provider_rows(root, config, store):
+        servers = row.get("servers") or []
+        if not servers:
+            continue
+        pin = row.get("preferredCountry")
+        by_server = row.get("serverCountries") or {}
+        active = row["server"] if row["server"] in servers else None
+        unknown = 0
+        for server in servers:
+            code = by_server.get(server)
+            info = geo.country_info(code) if code else None
+            if info is None:
+                unknown += 1
+                continue
+            bucket = countries.get(code)
+            if bucket is None:
+                bucket = countries[code] = {**info, "serverCount": 0, "providers": [], "pinned": False,
+                                            "active": False, "healthy": 0, "blocked": 0, "cooled": 0,
+                                            "bestLatencyMs": None}
+            bucket["serverCount"] += 1
+            if row["id"] not in bucket["providers"]:
+                bucket["providers"].append(row["id"])
+            if pin == code:
+                bucket["pinned"] = True
+            if active == server:
+                bucket["active"] = True
+            record = _world_egress(root, row["id"], server)
+            blocked_until = record.get("blocked_until")
+            blocked = bool(record.get("blocked")) and (blocked_until is None or (isinstance(blocked_until, (int, float)) and blocked_until > now))
+            if blocked:
+                bucket["blocked"] += 1
+            elif _world_cooldown(root, row["id"], server, now):
+                bucket["cooled"] += 1
+            elif record.get("ok") is True:
+                bucket["healthy"] += 1
+                latency = record.get("latency_ms")
+                if isinstance(latency, (int, float)) and not isinstance(latency, bool):
+                    if bucket["bestLatencyMs"] is None or latency < bucket["bestLatencyMs"]:
+                        bucket["bestLatencyMs"] = round(float(latency), 1)
+        providers.append({
+            "id": row["id"],
+            "name": row["name"],
+            "kind": row["kind"],
+            "pinnedCountry": pin,
+            "fallback": pin is not None and pin not in by_server.values(),
+            "activeServer": active,
+            "activeCountry": by_server.get(active) if active else None,
+            "serverCount": len(servers),
+            "unknownCountries": unknown,
+        })
+    return {
+        "generatedAt": now,
+        "countries": sorted(countries.values(), key=lambda item: item["name"]),
+        "providers": providers,
+    }
+
+
+def save_country_preference(root: Path, provider_id: str, country: str | None) -> dict:
+    """Pin a provider to one country's exits; None/auto clears the pin."""
+    with worker_lock.exclusive(Path(root).resolve() / "state" / "dashboard-provider-save.lock"):
+        return _save_country_preference(Path(root).resolve(), provider_id, country)
+
+
+def _save_country_preference(root: Path, provider_id: str, country: str | None) -> dict:
+    config, store = _read_config(root), _read_store(root)
+    spec = config.get("providers", {}).get(provider_id)
+    if not isinstance(spec, dict) or not isinstance(spec.get("directory"), str) or isinstance(spec.get("socks5"), dict):
+        raise DashboardError("Choose a WireGuard provider")
+    raw = "" if country is None else country
+    if not geo.valid_country_pin(raw):
+        raise DashboardError("Choose a country from the map or Automatic")
+    pin = geo.normalize_pin(raw)
+    if pin is not None:
+        provider = next((row for row in _provider_rows(root, config, store) if row["id"] == provider_id), None)
+        if provider is None or pin not in (provider.get("serverCountries") or {}).values():
+            raise DashboardError("No installed server is in that country")
+    if pin is None:
+        spec.pop("country", None)
+    else:
+        spec["country"] = pin
+    _publish_config_store(root, config, store)
+    return state(root)
+
+
 def save_server_preference(root: Path, provider_id: str, server: str | None) -> dict:
     """Save an inventory-backed choice; never rotate or rewrite active state."""
-    root = Path(root).resolve()
+    with worker_lock.exclusive(Path(root).resolve() / "state" / "dashboard-provider-save.lock"):
+        return _save_server_preference(Path(root).resolve(), provider_id, server)
+
+
+def _save_server_preference(root: Path, provider_id: str, server: str | None) -> dict:
     config, store = _read_config(root), _read_store(root)
     provider = next((row for row in _provider_rows(root, config, store)
                      if row["id"] == provider_id), None)
@@ -963,7 +1079,20 @@ def save_server_preference(root: Path, provider_id: str, server: str | None) -> 
         raise DashboardError("That server is no longer installed. Refresh the server list.")
     metadata = store["providers"].setdefault(provider_id, {})
     metadata["preferredServer"] = server
-    _save_store(root, store)
+    spec = config["providers"].get(provider_id)
+    if server is None or not isinstance(spec, dict):
+        _save_store(root, store)
+        return state(root)
+    detected = (provider.get("serverCountries") or {}).get(server)
+    current = spec.get("country")
+    if (detected or current is not None) and geo.normalize_pin(current) != (detected or None):
+        if detected:
+            spec["country"] = detected
+        else:
+            spec.pop("country", None)
+        _publish_config_store(root, config, store)
+    else:
+        _save_store(root, store)
     return state(root)
 
 
@@ -1002,7 +1131,14 @@ def manage_server(root: Path, provider_id: str, server: str, *, restore: bool = 
             metadata = store["providers"].setdefault(provider_id, {})
             if not restore and metadata.get("preferredServer") == server:
                 metadata.pop("preferredServer", None)
-            _save_store(root, store)
+            pin = geo.normalize_pin(spec.get("country"))
+            clear_pin = pin is not None and not any(
+                file.is_file() and geo.profile_country(file) == pin for file in directory.glob("*.conf"))
+            if clear_pin:
+                spec.pop("country", None)
+                _publish_config_store(root, config, store)
+            else:
+                _save_store(root, store)
         except Exception:
             destination.rename(source)
             raise
@@ -1029,6 +1165,10 @@ def run_cli(root: Path, args) -> int:
             value = manage_server(root, args.id, args.server, restore=args.dashboard_action == "server-restore")
         elif args.dashboard_action == "server-preference":
             value = save_server_preference(root, args.id, args.server or None)
+        elif args.dashboard_action == "country-preference":
+            value = save_country_preference(root, args.id, args.country or None)
+        elif args.dashboard_action == "exit-map":
+            value = exit_map(root)
         elif args.dashboard_action == "provider-delete":
             value = delete_provider(root, args.id)
         else:
@@ -1062,3 +1202,8 @@ def configure_parser(sub) -> None:
         command = dashboard_sub.add_parser(action, help=argparse.SUPPRESS)
         command.add_argument("--id", required=True)
         command.add_argument("--server", required=True)
+
+    dashboard_sub.add_parser("exit-map", help=argparse.SUPPRESS)
+    country = dashboard_sub.add_parser("country-preference", help=argparse.SUPPRESS)
+    country.add_argument("--id", required=True, help=argparse.SUPPRESS)
+    country.add_argument("--country", default="", help=argparse.SUPPRESS)
