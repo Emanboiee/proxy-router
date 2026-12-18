@@ -673,36 +673,38 @@ button.primary:active,
 @media(max-width:650px){.server-preference-row{flex-wrap:wrap}.server-preference-row select{flex-basis:100%}.server-preference-row button{width:100%}}
 
 /* World map country selector */
-.world-page { max-width: min(100%, 80rem); }
-.world-layout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: var(--space-3); align-items: start; }
-.world-side { display: grid; gap: var(--space-3); }
-.world-map-wrap { width: 100%; background: color-mix(in srgb, var(--canvas) 60%, var(--surface)); border: var(--border); border-radius: var(--radius); overflow: hidden; }
-.world-map { display: block; width: 100%; height: auto; aspect-ratio: 360 / 141; background: radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--raised) 60%, transparent), transparent 70%); }
+.world-page { max-width: min(100%, 68rem); }
+.world-map-panel { padding: var(--s5); }
+.world-pin-bar { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0 0 var(--s3); }
+.world-pin-chip { display: inline-flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s2) var(--s1) var(--s3); border: var(--border); border-radius: 999px; background: var(--canvas); font-size: var(--text-sm); }
+.world-pin-chip strong { font-weight: 550; }
+.world-pin-chip em { color: var(--muted); font-style: normal; font-size: var(--text-xs); }
+.world-pin-chip button { min-height: 1.6rem; padding: 0 var(--s2); border-radius: 999px; font-size: var(--text-xs); }
+.world-map-wrap { position: relative; width: 100%; }
+.world-map { display: block; width: 100%; height: auto; aspect-ratio: 360 / 141; border: var(--border); border-radius: var(--radius); background: radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--raised) 60%, transparent), transparent 70%); }
 .world-map path { fill: color-mix(in srgb, var(--muted) 22%, var(--raised)); stroke: var(--surface); stroke-width: .25; vector-effect: non-scaling-stroke; cursor: pointer; transition: fill var(--duration) var(--ease), stroke var(--duration) var(--ease); }
 .world-map path.has-exits { fill: color-mix(in srgb, var(--accent) 45%, var(--raised)); stroke: color-mix(in srgb, var(--surface) 70%, transparent); }
 .world-map path.pinned { fill: color-mix(in srgb, var(--accent) 72%, var(--raised)); }
 .world-map path.active { fill: var(--success); }
 .world-map path:hover { fill: color-mix(in srgb, var(--accent) 70%, var(--ink)); stroke: var(--ink); stroke-width: .5; }
-.world-map path.selected { stroke: var(--ink); stroke-width: 1.2; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 65%, transparent)); }
 .world-map path:focus-visible { outline: none; stroke: var(--focus); stroke-width: 1.6; }
+.world-card { position: absolute; z-index: 6; transform: translate(-50%, calc(-100% - .6rem)); width: max-content; min-width: 12rem; max-width: 17rem; padding: var(--s3); border: var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: 0 14px 34px rgb(0 0 0 / .3); }
+.world-card[hidden] { display: none; }
+.world-card::after { content: ''; position: absolute; left: 50%; bottom: -5px; width: 8px; height: 8px; transform: translateX(-50%) rotate(45deg); background: var(--surface); border-right: var(--border); border-bottom: var(--border); }
+.world-card-head { display: flex; align-items: center; gap: var(--s2); }
+.world-card-flag { font-size: 1.1rem; line-height: 1; }
+.world-card-stats { margin: var(--s2) 0 var(--s3); color: var(--muted); font-size: var(--text-sm); }
+.world-card-actions { display: grid; gap: var(--s2); }
+.world-card-actions button { width: 100%; }
 .world-legend { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-3) 0 0; color: var(--muted); font-size: var(--text-sm); }
 .world-swatch { display: inline-block; width: .75rem; height: .75rem; margin-right: var(--s2); border-radius: 2px; vertical-align: -1px; border: var(--border); background: color-mix(in srgb, var(--muted) 22%, var(--raised)); }
 .world-swatch.has-exits { background: color-mix(in srgb, var(--accent) 45%, var(--raised)); }
 .world-swatch.pinned { background: color-mix(in srgb, var(--accent) 72%, var(--raised)); }
 .world-swatch.active { background: var(--success); }
-.world-swatch.selected { background: var(--raised); box-shadow: 0 0 0 2px var(--ink); }
-.world-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: var(--s2); margin: var(--s4) 0; }
-.world-stats div { padding: var(--s3); border: var(--border); border-radius: var(--radius); background: var(--canvas); }
-.world-stats dt { color: var(--muted); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .05em; }
-.world-stats dd { margin: 0; font-size: var(--text-lg); font-weight: 550; }
-.world-exit-list, .world-pin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); }
-.world-exit-row, .world-pin-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; padding-top: var(--s3); border-top: var(--border); }
-.world-exit-row > div, .world-pin-row > div { display: grid; gap: 2px; min-width: 0; flex: 1 1 12rem; }
-.world-pin-value { font-size: var(--text-sm); }
-.world-pin-row button { flex: 0 0 auto; }
-.world-detail h2 { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
-.world-detail code { font-size: .9em; }
-@media (max-width: 900px) { .world-layout { grid-template-columns: 1fr; } }
+@media (max-width: 700px) {
+  .world-card { left: 50% !important; top: calc(100% + .5rem) !important; transform: translateX(-50%); width: calc(100% - 1rem); min-width: 0; max-width: none; }
+  .world-card::after { display: none; }
+}
 
 /* Mixed presets keep each route's connection visible without flattening rules. */
 .preset-route-scroll { overflow-x: auto; }

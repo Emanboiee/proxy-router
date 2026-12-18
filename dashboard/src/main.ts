@@ -54,7 +54,8 @@ let worldLoaded = false;
 let worldLoading = false;
 let worldError: string | null = null;
 let worldCheckedAt = 0;
-let selectedWorldCountry: string | null = null;
+let worldCardCountry: string | null = null;
+let worldCardSticky = false;
 let renderedPageMarkup = '';
 let serverDialogOpener: HTMLElement | null=null;
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -687,9 +688,10 @@ async function refreshExitMap(showLoading = true): Promise<void> {
   try {
     exitMap = await getExitMap();
     worldLoaded = true;
-    if (selectedWorldCountry && !WORLD_PATHS[selectedWorldCountry]
-      && !exitMap.countries.some(item => item.code === selectedWorldCountry)) {
-      selectedWorldCountry = null;
+    if (worldCardCountry && !WORLD_PATHS[worldCardCountry]
+      && !exitMap.countries.some(item => item.code === worldCardCountry)) {
+      worldCardCountry = null;
+      worldCardSticky = false;
     }
   } catch (error) {
     worldError = error instanceof Error ? error.message
@@ -703,6 +705,7 @@ async function refreshExitMap(showLoading = true): Promise<void> {
 async function changeProviderCountry(providerId: string, country: string | null): Promise<void> {
   if (busy) return;
   busy = true;
+  hideWorldCard(true);
   render();
   try {
     installDashboardState(await setProviderCountry(providerId, country));
@@ -718,60 +721,98 @@ async function changeProviderCountry(providerId: string, country: string | null)
   }
 }
 
-function selectedCountryDetail(code: string | null): string {
-  if (!code) return `<article class="panel world-detail"><h2>Pick a country</h2><p class="muted">Select a country on the map to inspect its installed exits and connect a provider through it.</p></article>`;
+function worldProvidersFor(code: string): Provider[] {
   const info = exitMap?.countries.find(item => item.code === code);
-  const name = countryName(code);
-  const flag = info?.flag ?? countryFlag(code);
-  const providers = info
-    ? snapshot.providers.filter(provider => provider.capabilities?.countrySelection && info.providers.includes(provider.id))
-    : [];
-  const rows = providers.map(provider => {
-    const pin = provider.preferredCountry ?? null;
-    const activeCountry = provider.serverCountries?.[provider.server] ?? null;
-    const current = pin === code && activeCountry === code;
-    const label = current ? `Connected via ${name}` : `Connect via ${name}`;
-    return `<li class="world-exit-row">
-      <div><strong>${esc(provider.name)}</strong><span class="muted">Current server: ${esc(provider.server)}${activeCountry ? ` · ${esc(countryName(activeCountry))}` : ''}</span></div>
-      <button type="button" class="${current ? 'quiet' : 'primary'}" data-action="world-connect" data-provider="${esc(provider.id)}" data-country="${code}" ${busy || current ? 'disabled' : ''}>${esc(label)}</button>
-    </li>`;
-  }).join('');
-  const stats = info ? `<dl class="world-stats">
-    <div><dt>Installed exits</dt><dd>${info.serverCount}</dd></div>
-    <div><dt>Healthy</dt><dd>${info.healthy}</dd></div>
-    <div><dt>Cooling down</dt><dd>${info.cooled}</dd></div>
-    <div><dt>Blocked</dt><dd>${info.blocked}</dd></div>
-    <div><dt>Best latency</dt><dd>${info.bestLatencyMs === null ? '—' : `${info.bestLatencyMs} ms`}</dd></div>
-  </dl>` : '';
-  const empty = !info
-    ? `<p class="muted">No installed WireGuard exit maps to ${esc(name)} yet. Add a config whose file name contains its country code (for example <code>12-${esc(code)}-FREE-1.conf</code>) or a <code># country: ${esc(code)}</code> header.</p>`
-    : rows ? `<ul class="world-exit-list">${rows}</ul>` : '<p class="muted">This country has exits, but no provider is currently configured to offer them here.</p>';
-  return `<article class="panel world-detail" aria-live="polite">
-    <div class="panel-heading"><div><span class="label">${info?.pinned ? 'Pinned country' : 'Selected country'}</span><h2><span aria-hidden="true">${flag}</span> ${esc(name)}</h2></div><span class="badge">${esc(code)}</span></div>
-    ${stats}${empty}
-  </article>`;
+  if (!info) return [];
+  return snapshot.providers.filter(provider => provider.capabilities?.countrySelection && info.providers.includes(provider.id));
 }
 
-function worldPinsPanel(): string {
-  const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
-  if (!selectable.length) {
-    return `<article class="panel"><h2>Provider pins</h2><p class="muted">WireGuard connections appear here once they have installed exits.</p></article>`;
+function worldCardPosition(code: string): { left: string; top: string } {
+  const info = exitMap?.countries.find(item => item.code === code);
+  if (!info) return { left: '50%', top: '50%' };
+  const left = Math.min(82, Math.max(18, ((info.lon + 180) / 360) * 100));
+  const top = Math.min(84, Math.max(26, ((83 - info.lat) / 141) * 100));
+  return { left: `${left.toFixed(2)}%`, top: `${top.toFixed(2)}%` };
+}
+
+function worldCountryCard(code: string): string {
+  const info = exitMap?.countries.find(item => item.code === code);
+  if (!info) return '';
+  const providers = worldProvidersFor(code);
+  const facts = [`${info.serverCount} exit${info.serverCount === 1 ? '' : 's'}`];
+  if (info.healthy) facts.push(`${info.healthy} healthy`);
+  if (info.cooled) facts.push(`${info.cooled} cooling`);
+  if (info.blocked) facts.push(`${info.blocked} blocked`);
+  facts.push(info.bestLatencyMs === null ? 'no latency sample' : `${info.bestLatencyMs} ms`);
+  const actions = providers.length
+    ? providers.map(provider => {
+      const pinned = provider.preferredCountry === code;
+      const active = provider.serverCountries?.[provider.server] === code;
+      if (pinned && active) {
+        return `<button type="button" class="quiet" data-action="world-auto" data-provider="${esc(provider.id)}" ${busy ? 'disabled' : ''}>Connected · use Automatic</button>`;
+      }
+      return `<button type="button" class="primary" data-action="world-connect" data-provider="${esc(provider.id)}" data-country="${code}" ${busy ? 'disabled' : ''}>Connect via ${esc(provider.name)}</button>`;
+    }).join('')
+    : '<span class="muted">No WireGuard provider offers these exits.</span>';
+  return `<div class="world-card-head"><span class="world-card-flag" aria-hidden="true">${info.flag || countryFlag(code)}</span><strong>${esc(countryName(code))}</strong>${info.pinned ? '<span class="badge">Pinned</span>' : ''}</div>
+    <p class="world-card-stats">${esc(facts.join(' · '))}</p>
+    <div class="world-card-actions">${actions}</div>`;
+}
+
+function showWorldCard(code: string, sticky = false): void {
+  const card = main.querySelector<HTMLElement>('.world-map-wrap .world-card');
+  if (!card || !exitMap?.countries.some(item => item.code === code)) return;
+  worldCardCountry = code;
+  worldCardSticky = sticky;
+  card.innerHTML = worldCountryCard(code);
+  const position = worldCardPosition(code);
+  card.style.left = position.left;
+  card.style.top = position.top;
+  card.hidden = false;
+}
+
+function hideWorldCard(force = false): void {
+  if (worldCardSticky && !force) return;
+  worldCardCountry = null;
+  worldCardSticky = false;
+  const card = main.querySelector<HTMLElement>('.world-map-wrap .world-card');
+  if (card) { card.hidden = true; card.innerHTML = ''; }
+}
+
+async function activateWorldCountry(code: string): Promise<void> {
+  hideWorldCard(true);
+  const info = exitMap?.countries.find(item => item.code === code);
+  const name = countryName(code);
+  if (!info) { announce(`${name}: no installed exits`); return; }
+  const providers = worldProvidersFor(code);
+  if (!providers.length) { announce(`${name}: no WireGuard provider offers these exits`); return; }
+  if (providers.length > 1) {
+    showWorldCard(code, true);
+    main.querySelector<HTMLElement>('.world-map-wrap .world-card button')?.focus();
+    return;
   }
-  const rows = selectable.map(provider => {
+  const provider = providers[0];
+  if (provider.preferredCountry === code && provider.serverCountries?.[provider.server] === code) {
+    announce(`Already connected via ${name}`);
+    return;
+  }
+  await changeProviderCountry(provider.id, code);
+}
+
+function worldPinBar(): string {
+  const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
+  if (!selectable.length) return '';
+  const chips = selectable.map(provider => {
     const pin = provider.preferredCountry ?? null;
-    const activeCountry = provider.serverCountries?.[provider.server] ?? null;
-    const mapRow = exitMap?.providers.find(item => item.id === provider.id);
-    const pinLabel = pin ? `${countryFlag(pin)} ${esc(countryName(pin))}` : 'Automatic · any country';
-    const fallback = mapRow?.fallback ? ' · no installed exit matches, using full pool' : '';
-    return `<li class="world-pin-row">
-      <div><strong>${esc(provider.name)}</strong><span class="world-pin-value">${pinLabel}</span>
-        <small class="muted">Active: ${esc(provider.server || 'Unknown')}${activeCountry ? ` · ${esc(countryName(activeCountry))}` : ''}${esc(fallback)}</small></div>
-      <button type="button" class="quiet" data-action="world-auto" data-provider="${esc(provider.id)}" ${busy || pin === null ? 'disabled' : ''}>Automatic (any country)</button>
-    </li>`;
+    const fallback = exitMap?.providers.find(item => item.id === provider.id)?.fallback;
+    return `<span class="world-pin-chip">
+      <span class="muted">${esc(provider.name)}</span>
+      <strong>${pin ? `${countryFlag(pin)} ${esc(countryName(pin))}` : 'Automatic'}</strong>
+      ${fallback ? '<em>no matching exit</em>' : ''}
+      ${pin ? `<button type="button" class="quiet" data-action="world-auto" data-provider="${esc(provider.id)}" ${busy ? 'disabled' : ''}>Clear</button>` : ''}
+    </span>`;
   }).join('');
-  return `<article class="panel"><div class="panel-heading"><div><span class="label">WireGuard providers</span><h2>Provider pins</h2></div></div>
-    <p class="muted">A pin limits that provider's pool to one country. Automatic allows every installed exit.</p>
-    <ul class="world-pin-list">${rows}</ul></article>`;
+  return `<div class="world-pin-bar" aria-label="Provider country pins">${chips}</div>`;
 }
 
 function worldPage(): string {
@@ -785,9 +826,8 @@ function worldPage(): string {
     if (info) classes.push('has-exits');
     if (info?.pinned) classes.push('pinned');
     if (info?.active) classes.push('active');
-    if (selectedWorldCountry === code) classes.push('selected');
     const label = `${countryName(code)}${info ? `, ${info.serverCount} installed exit${info.serverCount === 1 ? '' : 's'}` : ', no installed exits'}`;
-    return `<path class="${classes.join(' ')}" d="${path}" data-action="pick-country" data-country="${code}" role="button" tabindex="${info ? '0' : '-1'}" aria-label="${esc(label)}" aria-pressed="${selectedWorldCountry === code}"><title>${esc(label)}</title></path>`;
+    return `<path class="${classes.join(' ')}" d="${path}" data-action="pick-country" data-country="${code}" role="button" tabindex="${info ? '0' : '-1'}" aria-label="${esc(label)}"><title>${esc(label)}</title></path>`;
   }).join('');
   const note = !isTauri()
     ? `<p class="field-note" role="status">The map reads installed exits in the desktop app. This browser preview cannot change a provider.</p>`
@@ -797,22 +837,22 @@ function worldPage(): string {
         ? `<p class="field-note" role="status">Reading installed exits…</p>`
         : '';
   const count = exitMap ? `${exitMap.countries.length} ${exitMap.countries.length === 1 ? 'country' : 'countries'} with exits` : 'Exit map';
+  const open = worldCardSticky && worldCardCountry ? worldCardCountry : null;
+  const card = open
+    ? `<div class="world-card" aria-live="polite" style="left:${worldCardPosition(open).left};top:${worldCardPosition(open).top}">${worldCountryCard(open)}</div>`
+    : '<div class="world-card" aria-live="polite" hidden></div>';
   return `<section class="page-section world-page">
-    <div class="section-heading"><div><h1 tabindex="-1">World</h1><p class="lead">Pick a country to route a WireGuard provider through the exits installed for it.</p></div><div class="section-actions">${refresh}</div></div>
+    <div class="section-heading"><div><h1 tabindex="-1">World</h1><p class="lead">Hover a country to see its installed exits. Click to connect through it.</p></div><div class="section-actions">${refresh}</div></div>
     ${note}
-    <div class="world-layout">
-      <article class="panel world-map-panel">
-        <div class="panel-heading"><div><span class="label">Exit map</span><h2>Installed exits by country</h2></div><span class="badge">${esc(count)}</span></div>
-        <div class="world-map-wrap">
-          <svg class="world-map" viewBox="${WORLD_VIEWBOX}" role="group" aria-label="World map of installed exits"><g fill-rule="evenodd">${paths}</g></svg>
-        </div>
-        <p class="world-legend"><span><i class="world-swatch has-exits"></i>Installed exits</span><span><i class="world-swatch pinned"></i>Pinned</span><span><i class="world-swatch active"></i>Active exit</span><span><i class="world-swatch selected"></i>Selected</span></p>
-      </article>
-      <div class="world-side">
-        ${selectedCountryDetail(selectedWorldCountry)}
-        ${worldPinsPanel()}
+    <article class="panel world-map-panel">
+      <div class="panel-heading"><div><span class="label">Exit map</span><h2>Installed exits by country</h2></div><span class="badge">${esc(count)}</span></div>
+      ${worldPinBar()}
+      <div class="world-map-wrap">
+        <svg class="world-map" viewBox="${WORLD_VIEWBOX}" role="group" aria-label="World map of installed exits"><g fill-rule="evenodd">${paths}</g></svg>
+        ${card}
       </div>
-    </div>
+      <p class="world-legend"><span><i class="world-swatch has-exits"></i>Installed exits</span><span><i class="world-swatch pinned"></i>Pinned</span><span><i class="world-swatch active"></i>Active exit</span></p>
+    </article>
   </section>`;
 }
 
@@ -1223,7 +1263,7 @@ app.addEventListener('click', event => {
   }
   else if (action === 'close-servers') serverDialog.close();
   else if (action === 'prefer-server' && target.dataset.server) void chooseServer(target.dataset.server);
-  else if (action === 'pick-country' && target.dataset.country) { selectedWorldCountry = target.dataset.country; render(); }
+  else if (action === 'pick-country' && target.dataset.country) void activateWorldCountry(target.dataset.country);
   else if (action === 'world-refresh') void refreshExitMap();
   else if (action === 'world-auto' && target.dataset.provider) void changeProviderCountry(target.dataset.provider, null);
   else if (action === 'world-connect' && target.dataset.provider && target.dataset.country) void changeProviderCountry(target.dataset.provider, target.dataset.country!);
@@ -1245,14 +1285,42 @@ app.addEventListener('click', event => {
   else if (action === 'export-logs') { download('proxy-router-logs.json', JSON.stringify({ exportedAt: new Date().toISOString(), logs: snapshot.logs }, null, 2)); announce('Log export ready'); }
   else if (action === 'reset-data' && !isTauri()) void confirmAction('Reset local prototype?', 'This removes profiles and settings saved in this browser. This action cannot be undone.', 'Reset').then(confirmed => { if (confirmed) { snapshot = controller.reset(); previewState = snapshot.connection; render(); announce('Demo data reset'); } });
 });
+app.addEventListener('pointerover', event => {
+  if (worldCardSticky) return;
+  const path = (event.target as Element).closest?.<SVGPathElement>('.world-map path[data-country]');
+  const code = path?.dataset.country;
+  if (!code) return;
+  if (exitMap?.countries.some(item => item.code === code)) showWorldCard(code);
+  else hideWorldCard();
+});
+app.addEventListener('pointerout', event => {
+  const wrap = (event.target as Element).closest?.('.world-map-wrap');
+  if (!wrap) return;
+  const next = event.relatedTarget as Node | null;
+  if (next && wrap.contains(next)) return;
+  hideWorldCard();
+});
+app.addEventListener('focusin', event => {
+  if (worldCardSticky) return;
+  const path = (event.target as Element).closest?.<SVGPathElement>('.world-map path[data-country]');
+  if (path?.dataset.country) showWorldCard(path.dataset.country);
+});
+app.addEventListener('focusout', event => {
+  const wrap = (event.target as Element).closest?.('.world-map-wrap');
+  if (!wrap) return;
+  const next = event.relatedTarget as Node | null;
+  if (next && wrap.contains(next)) return;
+  hideWorldCard();
+});
 app.addEventListener('keydown', event => {
   const element = event.target as HTMLElement;
   const countryButton = element.closest?.<SVGElement>('[data-action="pick-country"]');
   if (countryButton && (event.key === 'Enter' || event.key === ' ')) {
     event.preventDefault();
-    selectedWorldCountry = countryButton.getAttribute('data-country');
-    render();
-    main.querySelector<SVGElement>(`[data-action="pick-country"][data-country="${selectedWorldCountry}"]`)?.focus();
+    const code = countryButton.getAttribute('data-country');
+    if (!code) return;
+    void activateWorldCountry(code);
+    main.querySelector<SVGElement>(`[data-action="pick-country"][data-country="${code}"]`)?.focus();
     return;
   }
   const trigger = profileMenuTriggerFor(element) ?? element.closest<HTMLElement>('[data-profile-picker]')?.querySelector<HTMLElement>('[data-profile-trigger]');
