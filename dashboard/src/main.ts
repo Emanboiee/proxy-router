@@ -12,7 +12,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { parseProfileExport } from './controller';
 import { addRoute, applyPreset, getConfig, getNetwork, revealNetwork, selectRuleset, setNetworkDisconnect, getRouting, presetChoices, removeNetworkPreset, removeRoute, runNetworkAction, setNetworkAuto, setNetworkPreset, setRoutingMode, type EngineConfig, type NetworkPresetState, type RoutingState, type VpnRuleset } from './controller';
 
-const pages = ['Home', 'Profiles', 'Providers', 'Connectivity', 'Status', 'Settings', 'Appearance'] as const;
+const pages = ['Home', 'Profiles', 'Providers', 'Connectivity', 'Settings', 'Appearance'] as const;
 type Page = typeof pages[number];
 const controller = new LocalController();
 let snapshot = controller.snapshot();
@@ -330,14 +330,7 @@ function consoleHomePage(): string {
     </div>
     <div class="grid g-hero">
       <section class="card hero" aria-label="Connection">
-        <button type="button" class="power" data-action="${action}" aria-label="${actionLabel}" aria-pressed="${connected}" ${busy ? 'disabled' : ''}>
-          <svg viewBox="0 0 156 156" aria-hidden="true"><circle class="track" cx="78" cy="78" r="74"/><circle class="arc" cx="78" cy="78" r="74"/></svg>
-          <span class="node"><svg class="power-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg></span>
-        </button>
-        <div class="hero-mode">
-          <span class="badge" id="console-live-vpn-mode" aria-label="Live VPN mode">${esc(modeLabel())}</span>
-          ${vpnModeControl()}
-        </div>
+        ${consoleCountryHero()}
       </section>
       <div class="right-col">
         <div class="card">
@@ -363,7 +356,7 @@ function consoleHomePage(): string {
 
 /** The console renames app pages to the redesign's information architecture. */
 function consoleNavLabel(item: string): string {
-  return item === 'Home' ? 'Overview' : item === 'Profiles' ? 'Routes' : item === 'Connectivity' ? 'Network' : item === 'Status' ? 'Status' : item;
+  return item === 'Home' ? 'Overview' : item === 'Profiles' ? 'Routes' : item === 'Connectivity' ? 'Network' : item;
 }
 
 /**
@@ -452,7 +445,7 @@ async function refreshExitMap(): Promise<void> {
   } catch (error) {
     exitMapError = error instanceof Error ? error.message : 'Could not read installed exit countries';
   }
-  if (page === 'Status') render();
+  if (page === 'Home') render();
 }
 
 async function chooseCountry(country: string): Promise<void> {
@@ -477,49 +470,40 @@ function countryName(code: string): string {
   catch { return code; }
 }
 
-function statusPage(): string {
+/**
+ * Overview country control: one dominant subject (flag + country) with the
+ * connection power ring and a compact country picker beneath, after the
+ * Mullvad / Proton VPN desktop pattern. No extra cards.
+ */
+function consoleCountryHero(): string {
   const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
   if (selectable.length && !selectable.some(provider => provider.id === selectedServerProvider)) {
     selectedServerProvider = selectable[0].id;
   }
   const chosen = selectable.find(provider => provider.id === selectedServerProvider) ?? selectable[0];
-  const mapRow = chosen ? exitMap?.providers.find(item => item.id === chosen.id) : undefined;
-  const note = !isTauri()
-    ? 'Country pins read installed exits in the desktop app. This browser preview cannot change a provider.'
-    : exitMapError ?? '';
-  const providerRows = selectable.map(provider => {
-    const pin = provider.preferredCountry ?? null;
-    const activeCountry = provider.serverCountries?.[provider.server] ?? null;
-    const row = exitMap?.providers.find(item => item.id === provider.id);
-    const pinText = pin ? `${countryFlag(pin)} ${esc(countryName(pin))} (${esc(pin)})` : 'Automatic · any country';
-    const fallback = row?.fallback ? ' · no installed exit matches, using full pool' : '';
-    return `<div class="row status-provider-row"><span class="status-flag" aria-hidden="true">${pin ? countryFlag(pin) : '🌐'}</span>
-      <div class="grow"><strong>${esc(provider.name)}</strong><div class="console-row-note">${pinText} · Active: ${esc(provider.server || 'Unknown')}${activeCountry ? ` · ${esc(countryName(activeCountry))}` : ''}${esc(fallback)}</div></div>
-      <button type="button" class="btn sm" data-action="status-provider" data-provider="${esc(provider.id)}" ${busy || provider.id === chosen?.id ? 'disabled' : ''}>${provider.id === chosen?.id ? 'Selected' : 'Select'}</button>
-    </div>`;
-  }).join('');
-  const countryRows = (exitMap?.countries ?? []).map(item => `<div class="row status-country-row">
-    <span class="status-flag" aria-hidden="true">${item.flag || countryFlag(item.code)}</span>
-    <div class="grow"><strong>${esc(item.name)} <span class="muted mono">(${esc(item.code)})</span></strong><div class="console-row-note">${item.serverCount} installed exit${item.serverCount === 1 ? '' : 's'} · ${item.healthy} healthy · ${item.cooled} cooling · ${item.blocked} blocked${item.bestLatencyMs === null ? '' : ` · best latency ${item.bestLatencyMs} ms`}</div></div>
-    ${item.pinned ? '<span class="sample-chip">Pinned</span>' : ''}${item.active ? '<span class="sample-chip">Active</span>' : ''}
-  </div>`).join('');
-  return `<section class="page-section console-page status-page" data-state="${previewState}">
-    <div class="console-head"><div><div class="eyebrow">PROXY ROUTER / STATUS</div><h1 class="console-title" tabindex="-1">Status</h1></div></div>
-    <div class="grid g-2">
-      <section class="card"><div class="card-h"><h2>Exit country</h2><span class="sample-chip">WireGuard</span></div>
-        ${chosen ? countrySelect(chosen, busy) : '<p class="console-row-note">No WireGuard provider with installed exits is configured yet.</p>'}
-        <p class="console-row-note">Picking a country pins this provider to its installed exits. Saving keeps the current connection; automatic recovery can move to another exit in that country. Automatic allows every installed country.</p>
-        ${chosen ? `<p class="server-current">${esc(chosen.name)} · Current: ${esc(chosen.server || 'Unknown')}${mapRow?.fallback ? ' · no installed exit matches, using full pool' : ''}</p>` : ''}
-        ${note ? `<p class="field-note" role="status">${esc(note)}</p>` : ''}
-      </section>
-      <section class="card"><div class="card-h"><h2>Providers</h2><span class="sample-chip">${selectable.length} country-capable</span></div>
-        <div class="list">${providerRows || '<p class="console-row-note">No country-capable providers yet.</p>'}</div>
-      </section>
+  const pin = chosen?.preferredCountry ?? null;
+  const activeCountry = chosen?.serverCountries?.[chosen.server] ?? null;
+  const shownCountry = pin || activeCountry;
+  const connected = previewState === 'connected';
+  const action = connected ? 'disconnect' : 'connect';
+  const actionLabel = connected ? 'Disconnect' : 'Connect';
+  const flag = shownCountry ? countryFlag(shownCountry) : '🌐';
+  const name = shownCountry ? countryName(shownCountry) : 'Automatic';
+  const subtitle = !chosen ? 'No WireGuard provider with installed exits'
+    : pin ? `${esc(chosen.name)} · ${esc(chosen.server || 'Unknown')}`
+      : `${esc(chosen.name)} · any installed country`;
+  return `<div class="hero-country">
+      <span class="hero-flag" aria-hidden="true">${flag}</span>
+      <h2 class="hero-country-name">${esc(name)}</h2>
+      <p class="hero-country-sub">${subtitle}</p>
     </div>
-    <section class="card" style="margin-top: var(--space-3)"><div class="card-h"><h2>Installed exit countries</h2><span class="sample-chip">${exitMap?.countries.length ?? 0} countries</span></div>
-      <div class="list">${countryRows || '<p class="console-row-note">No installed exit country data available yet.</p>'}</div>
-    </section>
-  </section>`;
+    <button type="button" class="power" data-action="${action}" aria-label="${actionLabel}" aria-pressed="${connected}" ${busy ? 'disabled' : ''}>
+      <svg viewBox="0 0 156 156" aria-hidden="true"><circle class="track" cx="78" cy="78" r="74"/><circle class="arc" cx="78" cy="78" r="74"/></svg>
+      <span class="node"><svg class="power-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg></span>
+    </button>
+    <div class="hero-picker">
+      ${chosen ? countrySelect(chosen, busy) : '<p class="console-row-note">No WireGuard provider with installed exits is configured yet.</p>'}
+    </div>`;
 }
 
 /** Desktop Home reports only values read from the engine configuration. */
@@ -910,7 +894,6 @@ function render(options?: { background?: boolean }): void {
       : page === 'Profiles' ? (consoleLayout ? consoleRoutesPage() : profilesPage())
         : page === 'Providers' ? (consoleLayout ? consoleLegacyPage('Providers', providersPage()) : providersPage())
           : page === 'Connectivity' ? (consoleLayout ? consoleLegacyPage('Network', connectivityPage()) : connectivityPage())
-            : page === 'Status' ? statusPage()
               : page === 'Settings' ? (consoleLayout ? consoleLegacyPage('Settings', settingsPage() + diagnosticsSettings()) : settingsPage() + diagnosticsSettings())
               : (consoleLayout ? consoleLegacyPage('Appearance', appearancePage()) : appearancePage());
     if (!options?.background || markup !== renderedPageMarkup) {
@@ -1043,7 +1026,7 @@ async function refreshEngineData(): Promise<void> {
   await refreshEngineConfig();
   try { routingState = await getRouting(); } catch { /* keep the last good read */ }
 }
-function navigate(focus: boolean): void { const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else if (name === 'country') { history.replaceState(null, '', '#status'); page = 'Status'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Status' && isTauri()) void refreshExitMap(); }
+function navigate(focus: boolean): void { const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Home' && isTauri()) void refreshExitMap(); }
 function formInput(form: HTMLFormElement, name: string): string { return (new FormData(form).get(name) as string | null ?? '').trim(); }
 function readProfileDraft(form: HTMLFormElement): Omit<Profile, 'id' | 'updatedAt'> {
   if (form.hasAttribute('data-route-rules')) {
@@ -1243,7 +1226,6 @@ app.addEventListener('click', event => {
     })().catch(error => { busy = false; engineActionLabel = ''; render(); announce(String(error)); });
   }
   else if (action === 'refresh') void refreshStatus();
-  else if (action === 'status-provider' && target.dataset.provider) { selectedServerProvider = target.dataset.provider!; render(); }
   else if (action === 'new-profile') { profileReturnFocus = { action: 'new-profile' }; editingProfileId = 'new'; pendingProviderId = undefined; profileDraft = undefined; addingProviderFromProfile = false; render(); }
   else if (action === 'cancel-profile') { editingProfileId = undefined; pendingProviderId = undefined; profileDraft = undefined; addingProviderFromProfile = false; render(); }
   else if (action === 'new-provider') { providerReturnFocusContext = 'providers'; editingProviderId = undefined; selectedProviderPath = undefined; addingProvider = true; render(); }

@@ -397,11 +397,17 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
   cursor: pointer;
 }
 :root[data-layout="console"] .console-route-rows .row { align-items: center; }
-:root[data-layout="console"] .status-page .status-flag { font-size: 1.15rem; line-height: 1; }
-:root[data-layout="console"] .status-page .server-preference-row { width: min(22rem, 100%); margin-top: var(--space-2); }
-:root[data-layout="console"] .status-page .server-preference-row .select-trigger { min-height: 38px; }
-:root[data-layout="console"] .status-page label[for="preferred-country"] { color: var(--console-muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; }
-:root[data-layout="console"] .status-page .field-note { color: var(--console-muted); font-size: .78rem; margin: var(--space-2) 0 0; }
+:root[data-layout="console"] .hero-country { display: grid; justify-items: center; gap: 2px; }
+:root[data-layout="console"] .hero-flag { font-size: 2.5rem; line-height: 1.1; }
+:root[data-layout="console"] .hero-country-name { margin: 0; font-size: 1.5rem; font-weight: 600; letter-spacing: -.03em; color: var(--console-ink); }
+:root[data-layout="console"] .hero-country-sub { margin: 0; font-size: .78rem; color: var(--console-muted); }
+:root[data-layout="console"] .hero-picker { display: grid; justify-items: center; gap: var(--space-2); width: 100%; }
+:root[data-layout="console"] .hero-picker .server-preference-row { width: min(20rem, 100%); margin-top: var(--space-2); }
+:root[data-layout="console"] .hero-picker .server-preference-row .select-trigger { min-height: 38px; background: #171a0d; border-color: #30371c; color: var(--console-ink); }
+:root[data-layout="console"] .hero-picker .server-preference-row .select-trigger:hover { background: #202415; }
+:root[data-layout="console"] .hero-picker .hero-mode-note,
+:root[data-layout="console"] .hero-picker .server-hint,
+:root[data-layout="console"] .hero-picker .vpn-mode-control { display: none; }
 
 :root[data-layout="console"] .console-row-note {
   display: block;
@@ -432,7 +438,13 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
   :root[data-layout="console"] main { padding: var(--space-4) var(--space-3); }
   :root[data-layout="console"] .g-hero { grid-template-columns: 1fr; }
   :root[data-layout="console"] .g-2 { grid-template-columns: 1fr; }
-  :root[data-layout="console"] .hero { min-height: 240px; }
+  :root[data-layout="console"] .hero { min-height: 240px; gap: var(--space-2); padding: var(--space-3); }
+  :root[data-layout="console"] .hero-flag { font-size: 1.6rem; }
+  :root[data-layout="console"] .hero-country-name { font-size: 1.15rem; }
+  :root[data-layout="console"] .hero-country-sub { font-size: .72rem; }
+  :root[data-layout="console"] .power { width: 96px; height: 96px; }
+  :root[data-layout="console"] .power .node .power-glyph { width: 28px; height: 28px; }
+  :root[data-layout="console"] .hero-picker .server-preference-row { width: 100%; margin-top: 0; }
   :root[data-layout="console"] .spark { height: 150px; }
   :root[data-layout="console"] .rail-status { display: none; }
   :root[data-layout="console"] #app { display: block; height: auto; min-height: 100dvh; }

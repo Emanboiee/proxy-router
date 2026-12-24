@@ -47,7 +47,6 @@ nav a.current { background: var(--raised); color: var(--ink); box-shadow: inset 
 #app[data-page="profiles"] nav a[href="#profiles"],
 #app[data-page="providers"] nav a[href="#providers"],
 #app[data-page="connectivity"] nav a[href="#connectivity"],
-#app[data-page="status"] nav a[href="#status"],
 #app[data-page="settings"] nav a[href="#settings"],
 #app[data-page="appearance"] nav a[href="#appearance"],
 #app[data-page="about"] nav a[href="#about"] { background: var(--raised); color: var(--ink); box-shadow: inset 3px 0 var(--accent); }
