@@ -6,13 +6,13 @@ import './tokens.css';
 import './style.css';
 import './console.css';
 import {hydrateConsoleLogos, logoSource} from './console-logos';
-import { LocalController, manageDashboardServer, saveServerPreference, switchDashboardServer, applyEngineAction, applyDashboardProfile, deleteDashboardProfile, deleteDashboardProvider, getCachedLiveStatus, getDashboardState, getLiveStatus, getPreviewStatus, setProviderCountry, reportNavigationDone, reportPreviewFrame, saveDashboardProfile, saveDashboardProvider, setTrayStatus, states, type Accent, type Connection, type DashboardState, type Density, type FallbackMode, type LayoutPreset, type MotionSpeed, type PreviewState, type Profile, type Provider, type ProviderKind, type RouteMode, type Scheme, type Snapshot, type Status, type TailscaleMode } from './controller';
+import { LocalController, manageDashboardServer, saveServerPreference, switchDashboardServer, applyEngineAction, applyDashboardProfile, deleteDashboardProfile, deleteDashboardProvider, getCachedLiveStatus, getDashboardState, getLiveStatus, getPreviewStatus, getExitMap, setProviderCountry, reportNavigationDone, reportPreviewFrame, saveDashboardProfile, saveDashboardProvider, setTrayStatus, states, type Accent, type Connection, type DashboardState, type ExitMap, type Density, type FallbackMode, type LayoutPreset, type MotionSpeed, type PreviewState, type Profile, type Provider, type ProviderKind, type RouteMode, type Scheme, type Snapshot, type Status, type TailscaleMode } from './controller';
 import { open as openNativeFile } from '@tauri-apps/plugin-dialog';
 import { isTauri } from '@tauri-apps/api/core';
 import { parseProfileExport } from './controller';
 import { addRoute, applyPreset, getConfig, getNetwork, revealNetwork, selectRuleset, setNetworkDisconnect, getRouting, presetChoices, removeNetworkPreset, removeRoute, runNetworkAction, setNetworkAuto, setNetworkPreset, setRoutingMode, type EngineConfig, type NetworkPresetState, type RoutingState, type VpnRuleset } from './controller';
 
-const pages = ['Home', 'Profiles', 'Providers', 'Connectivity', 'Settings', 'Appearance'] as const;
+const pages = ['Home', 'Profiles', 'Providers', 'Connectivity', 'Status', 'Settings', 'Appearance'] as const;
 type Page = typeof pages[number];
 const controller = new LocalController();
 let snapshot = controller.snapshot();
@@ -51,7 +51,8 @@ let livePayload: Record<string, unknown> | null = null;
 let routingState: RoutingState | null = null;
 let selectedServerProvider='';
 let renderedPageMarkup = '';
-let renderedCountryMarkup = '';
+let exitMap: ExitMap | null = null;
+let exitMapError: string | null = null;
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
 const copy: Record<PreviewState, [string, string]> = {
@@ -69,7 +70,7 @@ const accents: { id: Accent; name: string; colour: string }[] = [
   { id: 'moss', name: 'Moss', colour: '#a8ddb0' }, { id: 'iris', name: 'Iris', colour: '#c9b7ff' },
 ];
 
-app.innerHTML = `<aside class="rail"><header><img class="rail-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="32" height="32" decoding="async"><strong>proxy router</strong><button id="menu" aria-expanded="false" aria-controls="nav">Menu</button></header><nav id="nav" aria-label="Primary">${pages.map(item => `<a href="#${item.toLowerCase()}"><span class="nav-label" data-label="${item}" data-console-label="${consoleNavLabel(item)}">${item}</span></a>`).join('')}</nav><div class="rail-status"><span class="status-dot" aria-hidden="true"></span><span id="rail-status">Local controller</span></div></aside><div class="workspace"><div class="topbar" role="banner"><a class="console-crumb" href="#home" aria-label="Home"><img class="crumb-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="26" height="26" decoding="async"><span class="crumb-text">Proxy Router <span class="crumb-sep">/</span> <span id="crumb-page">Overview</span></span></a><span class="view-heading" aria-hidden="true"><span id="view-breadcrumb" class="eyebrow">Overview</span><span id="view-title">Home</span></span><span id="page-label">Home</span><span id="topbar-country"></span><span class="topbar-actions"><span class="badge" id="prototype-badge">Local prototype</span><span id="toast" role="status" aria-live="polite"></span></span></div><main id="main" tabindex="-1"></main><footer><span>Local data · router changes stay behind the controller</span><button id="preview" type="button">Preview states</button></footer></div><dialog id="preview-dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title">Preview a connection state</h2><p>These examples review the interface. They do not change your network or VPN.</p><label for="scenario">Connection state</label><select id="scenario">${states.map(item => `<option value="${item}">${copy[item][0]}</option>`).join('')}</select><div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button value="apply" class="primary">Show preview</button></div></form></dialog><dialog id="import-dialog" aria-labelledby="import-title"><form id="import-form" method="dialog"><h2 id="import-title">Import a profile</h2><p>Paste a proxy-router profile export. It is saved locally on this computer.</p><label for="profile-json">Profile JSON</label><textarea id="profile-json" rows="8" required placeholder="Profile export JSON"></textarea><div class="dialog-actions"><button value="cancel">Cancel</button><button value="import" class="primary">Import profile</button></div></form></dialog><dialog id="profile-dialog" aria-labelledby="profile-dialog-title"></dialog><dialog id="provider-dialog" aria-labelledby="provider-dialog-title"></dialog>`;
+app.innerHTML = `<aside class="rail"><header><img class="rail-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="32" height="32" decoding="async"><strong>proxy router</strong><button id="menu" aria-expanded="false" aria-controls="nav">Menu</button></header><nav id="nav" aria-label="Primary">${pages.map(item => `<a href="#${item.toLowerCase()}"><span class="nav-label" data-label="${item}" data-console-label="${consoleNavLabel(item)}">${item}</span></a>`).join('')}</nav><div class="rail-status"><span class="status-dot" aria-hidden="true"></span><span id="rail-status">Local controller</span></div></aside><div class="workspace"><div class="topbar" role="banner"><a class="console-crumb" href="#home" aria-label="Home"><img class="crumb-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="26" height="26" decoding="async"><span class="crumb-text">Proxy Router <span class="crumb-sep">/</span> <span id="crumb-page">Overview</span></span></a><span class="view-heading" aria-hidden="true"><span id="view-breadcrumb" class="eyebrow">Overview</span><span id="view-title">Home</span></span><span id="page-label">Home</span><span class="topbar-actions"><span class="badge" id="prototype-badge">Local prototype</span><span id="toast" role="status" aria-live="polite"></span></span></div><main id="main" tabindex="-1"></main><footer><span>Local data · router changes stay behind the controller</span><button id="preview" type="button">Preview states</button></footer></div><dialog id="preview-dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title">Preview a connection state</h2><p>These examples review the interface. They do not change your network or VPN.</p><label for="scenario">Connection state</label><select id="scenario">${states.map(item => `<option value="${item}">${copy[item][0]}</option>`).join('')}</select><div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button value="apply" class="primary">Show preview</button></div></form></dialog><dialog id="import-dialog" aria-labelledby="import-title"><form id="import-form" method="dialog"><h2 id="import-title">Import a profile</h2><p>Paste a proxy-router profile export. It is saved locally on this computer.</p><label for="profile-json">Profile JSON</label><textarea id="profile-json" rows="8" required placeholder="Profile export JSON"></textarea><div class="dialog-actions"><button value="cancel">Cancel</button><button value="import" class="primary">Import profile</button></div></form></dialog><dialog id="profile-dialog" aria-labelledby="profile-dialog-title"></dialog><dialog id="provider-dialog" aria-labelledby="provider-dialog-title"></dialog>`;
 const main = document.querySelector<HTMLElement>('#main')!;
 const previewDialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!;
 const importDialog = document.querySelector<HTMLDialogElement>('#import-dialog')!;
@@ -362,7 +363,7 @@ function consoleHomePage(): string {
 
 /** The console renames app pages to the redesign's information architecture. */
 function consoleNavLabel(item: string): string {
-  return item === 'Home' ? 'Overview' : item === 'Profiles' ? 'Routes' : item === 'Connectivity' ? 'Network' : item;
+  return item === 'Home' ? 'Overview' : item === 'Profiles' ? 'Routes' : item === 'Connectivity' ? 'Network' : item === 'Status' ? 'Status' : item;
 }
 
 /**
@@ -425,6 +426,9 @@ async function consoleRouteAdd(): Promise<void> {
   });
 }
 
+function homeConnectionControls(): string {
+ return connectionControls(connectionProviders(),selectedServerProvider,busy,livePayload?.up===true);
+}
 function connectionProviders(): Provider[] {
  const routes=engineConfig?.routes??[];
  const ids=new Set(routes.flatMap(r=>typeof r.provider==='string'?[r.provider]:[]));
@@ -434,15 +438,23 @@ function connectionProviders(): Provider[] {
  if(!providers.some(p=>p.id===selectedServerProvider)) selectedServerProvider=providers.find(p=>p.capabilities?.countrySelection)?.id??providers[0]?.id??'';
  return providers;
 }
-function topbarCountryPicker(): string {
- const providers=connectionProviders();
- const provider=providers.find(p=>p.id===selectedServerProvider);
- if(!provider?.capabilities?.countrySelection) return '';
- return countrySelect(provider, busy);
+function countryFlag(code: string): string {
+  return /^[A-Z]{2}$/.test(code)
+    ? String.fromCodePoint(...[...code].map(character => 0x1F1E6 + character.charCodeAt(0) - 65))
+    : '';
 }
-function homeConnectionControls(): string {
- return connectionControls(connectionProviders(),selectedServerProvider,busy,livePayload?.up===true);
+
+async function refreshExitMap(): Promise<void> {
+  if (!isTauri()) return;
+  try {
+    exitMap = await getExitMap();
+    exitMapError = null;
+  } catch (error) {
+    exitMapError = error instanceof Error ? error.message : 'Could not read installed exit countries';
+  }
+  if (page === 'Status') render();
 }
+
 async function chooseCountry(country: string): Promise<void> {
   if (busy) return;
   busy = true;
@@ -450,6 +462,7 @@ async function chooseCountry(country: string): Promise<void> {
   try {
     installDashboardState(await setProviderCountry(selectedServerProvider, country || null));
     await refreshStatus({ silent: true });
+    await refreshExitMap();
     announce(country ? `Country set to ${countryName(country)}` : 'Country set to automatic · any country');
   } catch (error) {
     announce(error instanceof Error ? error.message : 'Could not select country');
@@ -462,6 +475,51 @@ async function chooseCountry(country: string): Promise<void> {
 function countryName(code: string): string {
   try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; }
   catch { return code; }
+}
+
+function statusPage(): string {
+  const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
+  if (selectable.length && !selectable.some(provider => provider.id === selectedServerProvider)) {
+    selectedServerProvider = selectable[0].id;
+  }
+  const chosen = selectable.find(provider => provider.id === selectedServerProvider) ?? selectable[0];
+  const mapRow = chosen ? exitMap?.providers.find(item => item.id === chosen.id) : undefined;
+  const note = !isTauri()
+    ? 'Country pins read installed exits in the desktop app. This browser preview cannot change a provider.'
+    : exitMapError ?? '';
+  const providerRows = selectable.map(provider => {
+    const pin = provider.preferredCountry ?? null;
+    const activeCountry = provider.serverCountries?.[provider.server] ?? null;
+    const row = exitMap?.providers.find(item => item.id === provider.id);
+    const pinText = pin ? `${countryFlag(pin)} ${esc(countryName(pin))} (${esc(pin)})` : 'Automatic · any country';
+    const fallback = row?.fallback ? ' · no installed exit matches, using full pool' : '';
+    return `<div class="row status-provider-row"><span class="status-flag" aria-hidden="true">${pin ? countryFlag(pin) : '🌐'}</span>
+      <div class="grow"><strong>${esc(provider.name)}</strong><div class="console-row-note">${pinText} · Active: ${esc(provider.server || 'Unknown')}${activeCountry ? ` · ${esc(countryName(activeCountry))}` : ''}${esc(fallback)}</div></div>
+      <button type="button" class="btn sm" data-action="status-provider" data-provider="${esc(provider.id)}" ${busy || provider.id === chosen?.id ? 'disabled' : ''}>${provider.id === chosen?.id ? 'Selected' : 'Select'}</button>
+    </div>`;
+  }).join('');
+  const countryRows = (exitMap?.countries ?? []).map(item => `<div class="row status-country-row">
+    <span class="status-flag" aria-hidden="true">${item.flag || countryFlag(item.code)}</span>
+    <div class="grow"><strong>${esc(item.name)} <span class="muted mono">(${esc(item.code)})</span></strong><div class="console-row-note">${item.serverCount} installed exit${item.serverCount === 1 ? '' : 's'} · ${item.healthy} healthy · ${item.cooled} cooling · ${item.blocked} blocked${item.bestLatencyMs === null ? '' : ` · best latency ${item.bestLatencyMs} ms`}</div></div>
+    ${item.pinned ? '<span class="sample-chip">Pinned</span>' : ''}${item.active ? '<span class="sample-chip">Active</span>' : ''}
+  </div>`).join('');
+  return `<section class="page-section console-page status-page" data-state="${previewState}">
+    <div class="console-head"><div><div class="eyebrow">PROXY ROUTER / STATUS</div><h1 class="console-title" tabindex="-1">Status</h1></div></div>
+    <div class="grid g-2">
+      <section class="card"><div class="card-h"><h2>Exit country</h2><span class="sample-chip">WireGuard</span></div>
+        ${chosen ? countrySelect(chosen, busy) : '<p class="console-row-note">No WireGuard provider with installed exits is configured yet.</p>'}
+        <p class="console-row-note">Picking a country pins this provider to its installed exits. Saving keeps the current connection; automatic recovery can move to another exit in that country. Automatic allows every installed country.</p>
+        ${chosen ? `<p class="server-current">${esc(chosen.name)} · Current: ${esc(chosen.server || 'Unknown')}${mapRow?.fallback ? ' · no installed exit matches, using full pool' : ''}</p>` : ''}
+        ${note ? `<p class="field-note" role="status">${esc(note)}</p>` : ''}
+      </section>
+      <section class="card"><div class="card-h"><h2>Providers</h2><span class="sample-chip">${selectable.length} country-capable</span></div>
+        <div class="list">${providerRows || '<p class="console-row-note">No country-capable providers yet.</p>'}</div>
+      </section>
+    </div>
+    <section class="card" style="margin-top: var(--space-3)"><div class="card-h"><h2>Installed exit countries</h2><span class="sample-chip">${exitMap?.countries.length ?? 0} countries</span></div>
+      <div class="list">${countryRows || '<p class="console-row-note">No installed exit country data available yet.</p>'}</div>
+    </section>
+  </section>`;
 }
 
 /** Desktop Home reports only values read from the engine configuration. */
@@ -822,11 +880,6 @@ function render(options?: { background?: boolean }): void {
   document.querySelector('#crumb-page')!.textContent = consoleLayout ? consoleNavLabel(page) : page === 'Home' ? 'Overview' : page;
   document.title = `${page} — Proxy router`;
   document.querySelector('#rail-status')!.textContent = busy ? 'Saving…' : previewState === 'failed' ? 'Controller unavailable' : `${previewState[0].toUpperCase()}${previewState.slice(1)}`;
-  const countryMarkup = topbarCountryPicker();
-  if (countryMarkup !== renderedCountryMarkup) {
-    document.querySelector('#topbar-country')!.innerHTML = countryMarkup;
-    renderedCountryMarkup = countryMarkup;
-  }
   const nav = document.querySelector<HTMLElement>('#nav')!;
   nav.querySelectorAll<HTMLAnchorElement>('a').forEach(link => {
     const current = link.hash === `#${page.toLowerCase()}`;
@@ -857,7 +910,8 @@ function render(options?: { background?: boolean }): void {
       : page === 'Profiles' ? (consoleLayout ? consoleRoutesPage() : profilesPage())
         : page === 'Providers' ? (consoleLayout ? consoleLegacyPage('Providers', providersPage()) : providersPage())
           : page === 'Connectivity' ? (consoleLayout ? consoleLegacyPage('Network', connectivityPage()) : connectivityPage())
-            : page === 'Settings' ? (consoleLayout ? consoleLegacyPage('Settings', settingsPage() + diagnosticsSettings()) : settingsPage() + diagnosticsSettings())
+            : page === 'Status' ? statusPage()
+              : page === 'Settings' ? (consoleLayout ? consoleLegacyPage('Settings', settingsPage() + diagnosticsSettings()) : settingsPage() + diagnosticsSettings())
               : (consoleLayout ? consoleLegacyPage('Appearance', appearancePage()) : appearancePage());
     if (!options?.background || markup !== renderedPageMarkup) {
       const scrollTop = main.scrollTop;
@@ -989,7 +1043,7 @@ async function refreshEngineData(): Promise<void> {
   await refreshEngineConfig();
   try { routingState = await getRouting(); } catch { /* keep the last good read */ }
 }
-function navigate(focus: boolean): void { const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); }
+function navigate(focus: boolean): void { const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else if (name === 'country') { history.replaceState(null, '', '#status'); page = 'Status'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Status' && isTauri()) void refreshExitMap(); }
 function formInput(form: HTMLFormElement, name: string): string { return (new FormData(form).get(name) as string | null ?? '').trim(); }
 function readProfileDraft(form: HTMLFormElement): Omit<Profile, 'id' | 'updatedAt'> {
   if (form.hasAttribute('data-route-rules')) {
@@ -1189,6 +1243,7 @@ app.addEventListener('click', event => {
     })().catch(error => { busy = false; engineActionLabel = ''; render(); announce(String(error)); });
   }
   else if (action === 'refresh') void refreshStatus();
+  else if (action === 'status-provider' && target.dataset.provider) { selectedServerProvider = target.dataset.provider!; render(); }
   else if (action === 'new-profile') { profileReturnFocus = { action: 'new-profile' }; editingProfileId = 'new'; pendingProviderId = undefined; profileDraft = undefined; addingProviderFromProfile = false; render(); }
   else if (action === 'cancel-profile') { editingProfileId = undefined; pendingProviderId = undefined; profileDraft = undefined; addingProviderFromProfile = false; render(); }
   else if (action === 'new-provider') { providerReturnFocusContext = 'providers'; editingProviderId = undefined; selectedProviderPath = undefined; addingProvider = true; render(); }

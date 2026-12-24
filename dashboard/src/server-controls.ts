@@ -38,7 +38,7 @@ export function connectionControls(providers: Provider[], selected: string, busy
       ${providers.map(item => `<option value="${esc(item.id)}" ${item.id === selected ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
     </select>` : '';
   const hint = provider.capabilities?.countrySelection
-    ? 'Picking a country in the top bar pins this provider to its installed exits. Saving keeps the current connection; automatic recovery can move to another exit in that country. Automatic allows every installed country.'
+    ? 'Pick a country in the Status tab to pin this provider to its installed exits. Saving keeps the current connection; automatic recovery can move to another exit in that country. Automatic allows every installed country.'
     : provider.capabilities?.reconnect
       ? 'This connection chooses its endpoint automatically.'
       : 'No installed server inventory is available for this connection.';

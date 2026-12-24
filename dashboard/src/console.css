@@ -397,6 +397,12 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
   cursor: pointer;
 }
 :root[data-layout="console"] .console-route-rows .row { align-items: center; }
+:root[data-layout="console"] .status-page .status-flag { font-size: 1.15rem; line-height: 1; }
+:root[data-layout="console"] .status-page .server-preference-row { width: min(22rem, 100%); margin-top: var(--space-2); }
+:root[data-layout="console"] .status-page .server-preference-row .select-trigger { min-height: 38px; }
+:root[data-layout="console"] .status-page label[for="preferred-country"] { color: var(--console-muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; }
+:root[data-layout="console"] .status-page .field-note { color: var(--console-muted); font-size: .78rem; margin: var(--space-2) 0 0; }
+
 :root[data-layout="console"] .console-row-note {
   display: block;
   margin-top: 2px;
