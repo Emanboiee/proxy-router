@@ -56,6 +56,10 @@ nav a.current { background: var(--raised); color: var(--ink); box-shadow: inset 
 .workspace { min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: var(--space-3) clamp(var(--space-3), 4vw, var(--space-6)); color: var(--muted); border-bottom: var(--border); }
 .topbar-actions { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
+#topbar-country { display: flex; align-items: center; gap: var(--s3); min-width: 0; }
+#topbar-country label { color: var(--muted); font-size: var(--text-sm); white-space: nowrap; }
+#topbar-country .server-preference-row { width: clamp(10rem, 18vw, 15rem); }
+#topbar-country .select-trigger { min-height: 36px; padding: 4px var(--s3); font-size: var(--text-sm); }
 .badge { color: var(--accent); font-size: var(--text-sm); }
 #toast { color: var(--success); font-size: var(--text-sm); min-height: 1.2em; }
 main { flex: 1; min-height: 0; overflow: auto; padding: var(--space-5) clamp(var(--space-3), 4vw, var(--space-6)); }

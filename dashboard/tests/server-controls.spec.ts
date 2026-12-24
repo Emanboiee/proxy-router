@@ -2,7 +2,7 @@ import { selectWeb } from './select-web';
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
-test('home country selector pins a provider to Singapore and back to automatic', async ({ page }) => {
+test('top bar country selector pins a provider to Singapore and back to automatic', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'isTauri', { value: true });
     const providers = [
@@ -44,25 +44,26 @@ test('home country selector pins a provider to Singapore and back to automatic',
   });
 
   await page.goto('/');
+  const topbar = page.locator('.topbar');
+  await expect(topbar.locator('#preferred-country option')).toHaveCount(4);
+  await expect(topbar.locator('#preferred-country option').nth(1)).toHaveText('🇩🇪 Germany (DE)');
+  await expect(topbar.locator('#preferred-country option').nth(2)).toHaveText('🇸🇬 Singapore (SG)');
+  await expect(topbar.locator('#preferred-country option').nth(3)).toHaveText('🇺🇸 United States (US)');
   await expect(page.locator('.server-current')).toBeHidden();
   await page.locator('.home-more-trigger').click();
   await expect(page.locator('.server-current')).toContainText('Proton · Current: 15-US-FREE-36');
-  await expect(page.locator('#preferred-country option')).toHaveCount(4);
-  await expect(page.locator('#preferred-country option').nth(1)).toHaveText('🇩🇪 Germany (DE)');
-  await expect(page.locator('#preferred-country option').nth(2)).toHaveText('🇸🇬 Singapore (SG)');
-  await expect(page.locator('#preferred-country option').nth(3)).toHaveText('🇺🇸 United States (US)');
 
-  await selectWeb(page.locator('#preferred-country'), 'SG');
+  await selectWeb(topbar.locator('#preferred-country'), 'SG');
   await expect(page.locator('#announcement')).toHaveText('Country set to Singapore');
   const calls = await page.evaluate(() => (window as any).__countryCalls as Array<{ command: string; args: unknown }>);
   expect(calls).toContainEqual({ command: 'set_provider_country', args: { providerId: 'proton', country: 'SG' } });
-  await expect(page.locator('#preferred-country')).toHaveValue('SG');
+  await expect(topbar.locator('#preferred-country')).toHaveValue('SG');
 
-  await selectWeb(page.locator('#preferred-country'), '');
+  await selectWeb(topbar.locator('#preferred-country'), '');
   await expect(page.locator('#announcement')).toHaveText('Country set to automatic · any country');
   const after = await page.evaluate(() => (window as any).__countryCalls as Array<{ command: string; args: unknown }>);
   expect(after).toContainEqual({ command: 'set_provider_country', args: { providerId: 'proton', country: null } });
-  await expect(page.locator('#preferred-country')).toHaveValue('');
+  await expect(topbar.locator('#preferred-country')).toHaveValue('');
 
   await page.setViewportSize({ width: 390, height: 844 });
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
@@ -70,7 +71,7 @@ test('home country selector pins a provider to Singapore and back to automatic',
   await page.setViewportSize({ width: 1280, height: 720 });
 
   await selectWeb(page.locator('#server-provider'), 'warp');
-  await expect(page.locator('#preferred-country')).toHaveCount(0);
+  await expect(topbar.locator('#preferred-country')).toHaveCount(0);
   await expect(page.locator('#main')).toContainText('chooses its endpoint automatically');
   await expect(page.locator('#main')).not.toContainText('DEMO-');
 });
