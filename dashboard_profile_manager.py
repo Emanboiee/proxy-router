@@ -31,6 +31,143 @@ from typing import Any
 
 
 STORE_NAME = "dashboard_profiles.json"
+_GEO_CACHE_NAME = "endpoint-countries.json"
+
+
+def _endpoint_country_cache(root: Path) -> dict[str, str]:
+    """Read-only endpoint IP/hostname -> country cache written by geo-lookup."""
+    path = root / "state" / _GEO_CACHE_NAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    entries = data.get("endpoints") if isinstance(data, dict) else None
+    if not isinstance(entries, dict):
+        return {}
+    return {str(k): v for k, v in entries.items() if geo.normalize_pin(v)}
+
+
+def _proton_db_country_map() -> dict[str, str]:
+    """Local Proton VPN app cache maps exit/entry IPs to exit countries.
+
+    Read-only sqlite open against a fresh copy so the app can keep its WAL open.
+    Returns an empty dict when the Proton app database is absent.
+    """
+    import shutil
+    import sqlite3
+    candidates = list(Path.home().glob(
+        "Library/Containers/ch.protonvpn.mac/Data/Library/Application Support/database.sqlite"
+    )) + [Path.home() / "Library/Application Support/ch.protonvpn.mac/database.sqlite"]
+    for db in candidates:
+        if not db.is_file():
+            continue
+        try:
+            with tempfile.TemporaryDirectory(prefix="pr-geo-db-") as tmp:
+                local = Path(tmp) / "database.sqlite"
+                shutil.copyfile(db, local)
+                for suffix in ("-wal", "-shm"):
+                    sidecar = Path(str(db) + suffix)
+                    if sidecar.is_file():
+                        shutil.copyfile(sidecar, Path(str(local) + suffix))
+                conn = sqlite3.connect(f"file:{local}?mode=ro", uri=True)
+                try:
+                    rows = conn.execute(
+                        "SELECT e.exitIP, e.entryIP, l.exitCountryCode FROM endpoint e "
+                        "JOIN logical l ON l.id = e.logicalId"
+                    ).fetchall()
+                finally:
+                    conn.close()
+            out: dict[str, str] = {}
+            for exit_ip, entry_ip, cc in rows:
+                norm = geo.normalize_pin(cc)
+                if not norm:
+                    continue
+                for ip in (exit_ip, entry_ip):
+                    if isinstance(ip, str) and ip:
+                        out.setdefault(ip, norm)
+            if out:
+                return out
+        except Exception:
+            continue
+    return {}
+
+
+def resolve_endpoint_countries(root: Path, timeout: float = 3.0) -> dict[str, Any]:
+    """Resolve unknown WireGuard endpoints to countries without touching the engine.
+
+    Order: peer comments/Proton app database first (instant, offline), then at most
+    a few concurrent `ipwho.is` HTTPS lookups for still-unknown endpoint IPs.
+    Cached in ``state/endpoint-countries.json`` so picker renders never block.
+    """
+    import ipaddress as _ipaddress
+    import urllib.request
+    from concurrent.futures import ThreadPoolExecutor
+
+    root = Path(root).resolve()
+    cache = _endpoint_country_cache(root)
+    cache.update(_proton_db_country_map())
+    pending_hosts: dict[str, str] = {}
+    for directory in _candidate_profile_dirs(root, _read_config(root)):
+        for conf in directory.glob("*.conf"):
+            if not conf.is_file() or conf.is_symlink():
+                continue
+            try:
+                head = conf.read_text(encoding="utf-8", errors="replace")[:8192]
+            except OSError:
+                continue
+            host = geo.profile_endpoint_host(head)
+            if not host or geo.normalize_pin(cache.get(host)):
+                continue
+            peer = head.split("[Peer]")[-1] if "[Peer]" in head else head
+            label = re.search(r"(?m)^\s*#\s*([A-Z]{2})-(?:FREE|PLUS|BASIC)#\d+", peer)
+            if label and geo.normalize_pin(label.group(1)):
+                cache[host] = label.group(1)
+            else:
+                pending_hosts[host] = str(conf)
+
+    def lookup(host: str) -> tuple[str, str | None]:
+        try:
+            _ipaddress.ip_address(host)
+        except ValueError:
+            return host, None  # hostnames need DNS + whois; skip slow lookups
+        try:
+            req = urllib.request.Request(f"https://ipwho.is/{host}?fields=country_code", headers={"User-Agent": "proxy-router-geo"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read(4096))
+            return host, geo.normalize_pin(data.get("country_code"))
+        except Exception:
+            return host, None
+
+    resolved = 0
+    if pending_hosts:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for host, cc in pool.map(lookup, sorted(pending_hosts)):
+                if cc:
+                    cache[host] = cc
+                    resolved += 1
+    _atomic_json(root / "state" / _GEO_CACHE_NAME, {"generatedAt": int(time.time()), "endpoints": cache})
+    return {"resolved": resolved, "cached": len(cache), "countries": len(set(cache.values()))}
+
+
+def _candidate_profile_dirs(root: Path, config: dict[str, Any]) -> list[Path]:
+    """Configured WireGuard provider dirs plus unconfigured providers/<id> pools."""
+    root = root.resolve()
+    dirs: list[Path] = []
+    for spec in config.get("providers", {}).values():
+        if isinstance(spec, dict) and isinstance(spec.get("directory"), str) and not isinstance(spec.get("socks5"), dict):
+            path = (root / spec["directory"]).resolve()
+            try:
+                path.relative_to(root)
+                if path.is_dir() and path not in dirs:
+                    dirs.append(path)
+            except ValueError:
+                pass
+    base = (root / "providers").resolve()
+    if base.is_dir():
+        for sub in sorted(base.iterdir()):
+            if sub.is_dir() and not sub.is_symlink() and sub not in dirs and list(sub.glob("*.conf")):
+                dirs.append(sub)
+    return dirs
 _PROVIDER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 _DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 _ROUTE_MODES = {"selective", "direct", "full"}
@@ -417,7 +554,8 @@ def _provider_rows(root: Path, config: dict[str, Any], store: dict[str, Any]) ->
                 files = []
         kind = saved.get("kind") or ("socks5" if isinstance(spec.get("socks5"), dict) else "wireguard" if spec.get("directory") else "custom")
         server_ids = [file.stem for file in files if file.is_file()]
-        server_countries = {file.stem: code for file in files if file.is_file() and (code := geo.profile_country(file))}
+        endpoint_cache = _endpoint_country_cache(root)
+        server_countries = {file.stem: code for file in files if file.is_file() and (code := geo.profile_country(file, endpoint_cache))}
         try:
             active = (root / "state" / f"{provider_id}.active").read_text().strip()
         except OSError:
@@ -831,6 +969,89 @@ def _wireguard_destination(root: Path, spec: dict, identifier: str, source: Path
     return destination
 
 
+def _wireguard_source_files(source_path: str) -> list[Path]:
+    source = Path(source_path).expanduser().resolve()
+    if source.is_dir():
+        files = sorted(p for p in source.iterdir() if p.is_file() and p.suffix.lower() == ".conf" and not p.is_symlink())
+        if not files:
+            raise DashboardError("That folder has no .conf WireGuard files")
+        return files
+    if not source.is_file() or source.suffix.lower() != ".conf":
+        raise DashboardError("Choose a WireGuard .conf file or a folder of .conf files")
+    return [source]
+
+
+def import_provider_profiles(root: Path, provider_id: str, source_paths: list[str]) -> dict:
+    """Import one or many WireGuard .conf files / folders into a provider pool.
+
+    Deduplicates by exact bytes or (PublicKey, Endpoint), keeps existing names on
+    collisions, and never touches router.json's active connection.
+    """
+    import hashlib
+    root = Path(root).resolve()
+    with worker_lock.exclusive(root / "state" / "dashboard-provider-save.lock"):
+        config, store = _read_config(root), _read_store(root)
+        spec = config.get("providers", {}).get(provider_id)
+        if not isinstance(spec, dict) or not isinstance(spec.get("directory"), str) or isinstance(spec.get("socks5"), dict):
+            raise DashboardError("Choose a WireGuard connection to import servers into")
+        directory = (root / spec["directory"]).resolve()
+        try:
+            directory.relative_to(root)
+        except ValueError as exc:
+            raise DashboardError("Provider folder must be inside the Proxy Router runtime") from exc
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+        existing_hashes: set[str] = set()
+        existing_peers: set[tuple[str, str]] = set()
+        for old in directory.glob("*.conf"):
+            if not old.is_file():
+                continue
+            raw = old.read_bytes()
+            existing_hashes.add(hashlib.sha256(raw).hexdigest())
+            text = raw.decode("utf-8", errors="replace")
+            peer = text.split("[Peer]")[-1] if "[Peer]" in text else text
+            pk = re.search(r"(?m)^\s*PublicKey\s*=\s*(\S+)", peer)
+            ep = re.search(r"(?m)^\s*Endpoint\s*=\s*(\S+)", peer)
+            if pk and ep:
+                existing_peers.add((pk.group(1), ep.group(1)))
+
+        files_to_import: list[Path] = []
+        for item in source_paths:
+            files_to_import.extend(_wireguard_source_files(item))
+
+        pending: dict[Path, bytes] = {}
+        imported = 0
+        skipped = 0
+        for src in files_to_import:
+            _, raw_text = _wireguard_summary(src)
+            raw_bytes = raw_text.encode("utf-8")
+            digest = hashlib.sha256(raw_bytes).hexdigest()
+            peer = raw_text.split("[Peer]")[-1]
+            pk = re.search(r"(?m)^\s*PublicKey\s*=\s*(\S+)", peer)
+            ep = re.search(r"(?m)^\s*Endpoint\s*=\s*(\S+)", peer)
+            identity = (pk.group(1), ep.group(1)) if pk and ep else None
+            if digest in existing_hashes or (identity is not None and identity in existing_peers):
+                skipped += 1
+                continue
+            clean_stem = re.sub(r"\s*\(\d+\)$", "", src.stem)
+            stem = re.sub(r"[^A-Za-z0-9_.-]+", "-", clean_stem).strip(".-")[:80] or "wireguard"
+            target = directory / f"{stem}.conf"
+            suffix = 2
+            while target in pending or target.exists() or target.is_symlink():
+                target = directory / f"{stem}-{suffix}.conf"
+                suffix += 1
+            pending[target] = raw_bytes
+            existing_hashes.add(digest)
+            if identity:
+                existing_peers.add(identity)
+            imported += 1
+
+        if pending:
+            _publish_files(pending)
+            resolve_endpoint_countries(root, timeout=2.0)
+        return {"imported": imported, "skipped": skipped, "state": state(root)}
+
+
 def _save_provider(root: Path, value: Any, provider_id: str | None = None, source_path: str | None = None) -> dict[str, Any]:
     root = Path(root).resolve()
     if not isinstance(value, dict):
@@ -1169,6 +1390,10 @@ def run_cli(root: Path, args) -> int:
             value = save_country_preference(root, args.id, args.country or None)
         elif args.dashboard_action == "exit-map":
             value = exit_map(root)
+        elif args.dashboard_action == "geo-lookup":
+            value = resolve_endpoint_countries(root)
+        elif args.dashboard_action == "import-profiles":
+            value = import_provider_profiles(root, args.id, args.paths)
         elif args.dashboard_action == "provider-delete":
             value = delete_provider(root, args.id)
         else:
@@ -1207,3 +1432,7 @@ def configure_parser(sub) -> None:
     country = dashboard_sub.add_parser("country-preference", help=argparse.SUPPRESS)
     country.add_argument("--id", required=True, help=argparse.SUPPRESS)
     country.add_argument("--country", default="", help=argparse.SUPPRESS)
+    dashboard_sub.add_parser("geo-lookup", help=argparse.SUPPRESS)
+    imp = dashboard_sub.add_parser("import-profiles", help=argparse.SUPPRESS)
+    imp.add_argument("--id", required=True, help=argparse.SUPPRESS)
+    imp.add_argument("--paths", nargs="+", required=True, help=argparse.SUPPRESS)

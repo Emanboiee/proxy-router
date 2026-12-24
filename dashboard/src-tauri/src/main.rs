@@ -832,6 +832,26 @@ fn get_exit_map() -> Result<Value, String> {
     dashboard_json(&["dashboard", "exit-map"])
 }
 
+#[tauri::command]
+fn resolve_exit_countries() -> Result<Value, String> {
+    dashboard_json(&["dashboard", "geo-lookup"])
+}
+
+#[tauri::command]
+fn import_wireguard_profiles(provider_id: String, paths: Vec<String>) -> Result<Value, String> {
+    if paths.is_empty() {
+        return Err("Choose at least one .conf file or folder".into());
+    }
+    let mut args: Vec<String> = vec![
+        "dashboard".into(), "import-profiles".into(), "--id".into(), provider_id,
+        "--paths".into(),
+    ];
+    args.extend(paths);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = controller::run_controller(&controller::router_root(), &refs)?;
+    serde_json::from_str(&output).map_err(|error| format!("invalid dashboard response: {error}"))
+}
+
 /// Pin a provider to one country's exits, then rotate only when the engine is
 /// live and the current exit is outside the pin. Clearing the pin never
 /// disturbs a working connection.
@@ -1088,6 +1108,8 @@ fn main() {
             save_server_preference,
             switch_dashboard_server,
             get_exit_map,
+            resolve_exit_countries,
+            import_wireguard_profiles,
             set_provider_country,
             set_tray_status,
             preview_navigation_done,

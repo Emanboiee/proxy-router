@@ -1,13 +1,15 @@
 import {resizeNativeWindow} from './window-layout';
 import {installWebSelects, syncWebSelects} from './web-select';
 import {applyDashboardPalette, polishDashboard} from './dashboard-polish';
-import {connectionControls, countryList} from './server-controls';
+import {connectionControls, countryInventory, countryList, nordLocationsList} from './server-controls';
+import {WORLD_PATHS, WORLD_VIEWBOX} from './world-paths';
 import './tokens.css';
 import './style.css';
 import './console.css';
 import './home-redesign.css';
+import './nord-overview.css';
 import {hydrateConsoleLogos, logoSource} from './console-logos';
-import { LocalController, manageDashboardServer, saveServerPreference, switchDashboardServer, applyEngineAction, applyDashboardProfile, deleteDashboardProfile, deleteDashboardProvider, getCachedLiveStatus, getDashboardState, getLiveStatus, getPreviewStatus, getExitMap, setProviderCountry, reportNavigationDone, reportPreviewFrame, saveDashboardProfile, saveDashboardProvider, setTrayStatus, states, type Accent, type Connection, type DashboardState, type ExitMap, type Density, type FallbackMode, type LayoutPreset, type MotionSpeed, type PreviewState, type Profile, type Provider, type ProviderKind, type RouteMode, type Scheme, type Snapshot, type Status, type TailscaleMode } from './controller';
+import { LocalController, manageDashboardServer, saveServerPreference, switchDashboardServer, applyEngineAction, applyDashboardProfile, deleteDashboardProfile, deleteDashboardProvider, getCachedLiveStatus, getDashboardState, getLiveStatus, getPreviewStatus, getExitMap, hasLivePreview, resolveExitCountries, setProviderCountry, reportNavigationDone, reportPreviewFrame, saveDashboardProfile, saveDashboardProvider, setTrayStatus, states, type Accent, type Connection, type DashboardState, type ExitMap, type Density, type FallbackMode, type LayoutPreset, type MotionSpeed, type PreviewState, type Profile, type Provider, type ProviderKind, type RouteMode, type Scheme, type Snapshot, type Status, type TailscaleMode } from './controller';
 import { open as openNativeFile } from '@tauri-apps/plugin-dialog';
 import { isTauri } from '@tauri-apps/api/core';
 import { parseProfileExport } from './controller';
@@ -54,6 +56,8 @@ let selectedServerProvider='';
 let renderedPageMarkup = '';
 let exitMap: ExitMap | null = null;
 let exitMapError: string | null = null;
+/** Dev-server bridge flag: browser preview reading the real proxy-router runtime. */
+let livePreview = false;
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
 const copy: Record<PreviewState, [string, string]> = {
@@ -347,10 +351,11 @@ function consoleHomePage(): string {
       <div class="console-head-actions"><a class="console-routes-link" href="#profiles">Routes →</a><div class="console-profile-picker" data-profile-picker><button type="button" role="combobox" class="select-trigger" data-profile-trigger aria-label="Select profile" aria-haspopup="listbox" aria-expanded="false" aria-controls="console-profile-options"><span class="select-value">${esc(profile.name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="console-profile-options" role="listbox" aria-label="Profiles" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></div></div>
     </div>
     <div class="grid g-hero">
-      <section class="card hero" aria-label="Connection">
+      <section class="card hero nord-hero" aria-label="Connection">
         ${consoleCountryHero()}
       </section>
       <div class="right-col">
+        ${consoleWorldMap()}
         <div class="card">
           <div class="card-h"><h2>Throughput</h2><div class="legend"><span class="sample-chip">Sample</span><span><i class="direct-dot" aria-hidden="true"></i>Direct</span></div></div>
           <div class="spark-wrap">
@@ -456,7 +461,7 @@ function countryFlag(code: string): string {
 }
 
 async function refreshExitMap(): Promise<void> {
-  if (!isTauri()) return;
+  if (!isTauri() && !livePreview) return;
   try {
     exitMap = await getExitMap();
     exitMapError = null;
@@ -471,7 +476,7 @@ async function chooseCountry(country: string): Promise<void> {
   busy = true;
   render();
   try {
-    if (isTauri()) {
+    if (isTauri() || livePreview) {
       installDashboardState(await setProviderCountry(selectedServerProvider, country || null));
       await refreshStatus({ silent: true });
       await refreshExitMap();
@@ -515,19 +520,69 @@ function consoleCountryHero(): string {
   const actionLabel = connected ? 'Disconnect' : 'Connect';
   const flag = shownCountry ? countryFlag(shownCountry) : '🌐';
   const name = shownCountry ? countryName(shownCountry) : 'Automatic';
+  const inventory = countryInventory({providers: snapshot.providers, exitMap});
+  const totalCountries = inventory.length;
   const subtitle = !chosen ? 'No WireGuard provider with installed exits'
-    : pin ? `${esc(chosen.name)} · ${esc(chosen.server || 'Unknown')}`
-      : `${esc(chosen.name)} · any installed country`;
-  return `<div class="hero-country">
-      <span class="hero-flag" aria-hidden="true">${flag}</span>
-      <h2 class="hero-country-name">${esc(name)}</h2>
-      <p class="hero-country-sub">${subtitle}</p>
+    : `${esc(chosen.name)} · ${chosen.servers.length} configs · ${totalCountries} countries`;
+  const statusText = connected ? 'Connected' : 'Not connected';
+  const serverLine = chosen
+    ? `${pin ? `Pinned · ${countryName(pin)}` : 'Automatic'} · ${chosen.server || 'Unknown exit'}`
+    : 'No installed exits';
+  return `<div class="nord-hero-head">
+      <div class="nord-place">
+        <span class="hero-flag nord-flag-lg" aria-hidden="true">${flag}</span>
+        <div class="nord-place-copy">
+          <span class="nord-conn-line"><span class="nord-dot ${connected ? 'is-on' : ''}" aria-hidden="true"></span>${statusText}</span>
+          <h2 class="hero-country-name">${esc(name)}</h2>
+          <p class="hero-country-sub">${esc(serverLine)}</p>
+        </div>
+      </div>
+      <button type="button" class="power" data-action="${action}" aria-label="${actionLabel}" aria-pressed="${connected}" ${busy ? 'disabled' : ''}>
+        <svg viewBox="0 0 156 156" aria-hidden="true"><circle class="track" cx="78" cy="78" r="74"/><circle class="arc" cx="78" cy="78" r="74"/></svg>
+        <span class="node"><svg class="power-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg></span>
+      </button>
     </div>
-    <button type="button" class="power" data-action="${action}" aria-label="${actionLabel}" aria-pressed="${connected}" ${busy ? 'disabled' : ''}>
-      <svg viewBox="0 0 156 156" aria-hidden="true"><circle class="track" cx="78" cy="78" r="74"/><circle class="arc" cx="78" cy="78" r="74"/></svg>
-      <span class="node"><svg class="power-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg></span>
-    </button>
-    ${chosen ? countryList(chosen, busy) : '<p class="console-row-note">No WireGuard provider with installed exits is configured yet.</p>'}`;
+    <p class="nord-provider-line">${subtitle}</p>
+    ${chosen ? nordLocationsList({providers: snapshot.providers, selectedProviderId: chosen.id, exitMap, busy}) : '<p class="console-row-note">No WireGuard provider with installed exits is configured yet.</p>'}`;
+}
+
+/** World map of installed exits, NordVPN-style: countries with exits tinted, count bubbles on top. */
+function consoleWorldMap(): string {
+  const inventory = countryInventory({providers: snapshot.providers, exitMap});
+  const byCode = new Map(inventory.map(item => [item.code, item]));
+  const exitCoords = new Map((exitMap?.countries ?? []).map(item => [item.code, [item.lon, item.lat] as [number, number]]));
+  const paths = Object.entries(WORLD_PATHS).map(([code, d]) =>
+    `<path class="world-country ${byCode.has(code) ? 'has-exits' : ''}" data-map-country="${code}" d="${d}"/>`
+  ).join('');
+  const selectedCode = snapshot.providers.find(p => p.capabilities?.countrySelection)?.preferredCountry ?? '';
+  const bubbles = [...inventory].sort((a, b) => a.count - b.count).map(item => {
+    let x: number | null = null;
+    let y: number | null = null;
+    const coords = exitCoords.get(item.code);
+    if (coords) { x = coords[0] + 180; y = 83 - coords[1]; }
+    else if (WORLD_PATHS[item.code]) {
+      const nums = (WORLD_PATHS[item.code].match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+      let sx = 0, sy = 0, n = 0;
+      for (let i = 0; i + 1 < nums.length; i += 2) { sx += nums[i]; sy += nums[i + 1]; n++; }
+      if (n) { x = sx / n; y = sy / n; }
+    } else if (item.code === 'SG') { x = 103.8 + 180; y = 83 - 1.35; }
+    if (x === null || y === null) return '';
+    const selected = item.code === selectedCode;
+    const radius = Math.min(7.4, 4.2 + item.count * 0.22);
+    return `<g class="map-bubble ${selected ? 'is-selected' : ''}" data-map-country="${esc(item.code)}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><circle r="${radius.toFixed(1)}"/><text dy="1.35">${item.count}</text></g>`;
+  }).join('');
+  const summary = inventory.length
+    ? `${inventory.length} countries · ${inventory.reduce((sum, item) => sum + item.count, 0)} installed configs`
+    : 'No installed exits yet';
+  return `<section class="card nord-map-card" aria-label="World map">
+    <div class="card-h"><h2>World map</h2><span class="nord-map-summary">${esc(summary)}</span></div>
+    <div class="nord-map-wrap">
+      <svg class="world-map" viewBox="${WORLD_VIEWBOX}" role="img" aria-label="World map of installed VPN exits" preserveAspectRatio="xMidYMid meet">
+        <g class="world-land">${paths}</g>
+        <g class="world-bubbles">${bubbles}</g>
+      </svg>
+    </div>
+  </section>`;
 }
 
 /**
@@ -1097,7 +1152,7 @@ async function refreshEngineData(): Promise<void> {
   await refreshEngineConfig();
   try { routingState = await getRouting(); } catch { /* keep the last good read */ }
 }
-function navigate(focus: boolean): void { const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Home' && isTauri()) void refreshExitMap(); }
+function navigate(focus: boolean): void { const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Home' && (isTauri() || livePreview)) void refreshExitMap(); }
 function formInput(form: HTMLFormElement, name: string): string { return (new FormData(form).get(name) as string | null ?? '').trim(); }
 function readProfileDraft(form: HTMLFormElement): Omit<Profile, 'id' | 'updatedAt'> {
   if (form.hasAttribute('data-route-rules')) {
@@ -1257,6 +1312,17 @@ app.addEventListener('click', event => {
     return;
   }
   closeProfileMenus();
+  const mapCountry = element.closest<Element>('[data-map-country]');
+  if (mapCountry && !element.closest('[data-action]')) {
+    const code = mapCountry.getAttribute('data-map-country') ?? '';
+    const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
+    const hasExits = selectable.some(provider => Object.values(provider.serverCountries ?? {}).includes(code));
+    if (code && hasExits) {
+      if (selectable.length && !selectable.some(provider => provider.id === selectedServerProvider)) selectedServerProvider = selectable[0].id;
+      void chooseCountry(code);
+      return;
+    }
+  }
   const target = element.closest<HTMLElement>('[data-action]'); if (!target) return;
   const action = target.dataset.action; const profileId = target.dataset.profile;
   if (action === 'connect' || action === 'disconnect' || action === 'reconnect' || action === 'vpn-on' || action === 'vpn-off') {
@@ -1304,6 +1370,27 @@ app.addEventListener('click', event => {
     void chooseCountry(target.dataset.country ?? '');
   }
   else if (action === 'refresh') void refreshStatus();
+  else if (action === 'refresh-countries') {
+    if (busy) return;
+    busy = true;
+    render();
+    void (async () => {
+      try {
+        if (isTauri() || livePreview) {
+          await resolveExitCountries();
+          installDashboardState(await getDashboardState(), false);
+          exitMap = await getExitMap();
+          exitMapError = null;
+        }
+        announce('Countries refreshed');
+      } catch (error) {
+        announce(error instanceof Error ? error.message : 'Could not refresh countries');
+      } finally {
+        busy = false;
+        render();
+      }
+    })();
+  }
   else if (action === 'new-profile') { profileReturnFocus = { action: 'new-profile' }; editingProfileId = 'new'; pendingProviderId = undefined; profileDraft = undefined; addingProviderFromProfile = false; render(); }
   else if (action === 'cancel-profile') { editingProfileId = undefined; pendingProviderId = undefined; profileDraft = undefined; addingProviderFromProfile = false; render(); }
   else if (action === 'new-provider') { providerReturnFocusContext = 'providers'; editingProviderId = undefined; selectedProviderPath = undefined; addingProvider = true; render(); }
@@ -1554,7 +1641,10 @@ app.addEventListener('input', event => {
     const picker = target.closest<HTMLElement>('[data-country-picker]');
     if (picker) {
       const rows = [...picker.querySelectorAll<HTMLLIElement>('[data-country-list] li')];
-      rows.forEach(row => { row.hidden = !(row.querySelector('.country-name')?.textContent ?? '').toLowerCase().includes(query) && !(row.querySelector('.country-code')?.textContent ?? '').toLowerCase().includes(query); });
+      rows.forEach(row => {
+        const haystack = `${row.getAttribute('data-search') ?? ''} ${row.querySelector('.country-name')?.textContent ?? ''} ${row.querySelector('.country-code')?.textContent ?? ''}`.toLowerCase();
+        row.hidden = !haystack.includes(query);
+      });
       picker.querySelector<HTMLElement>('[data-country-empty]')!.hidden = rows.some(row => !row.hidden);
     }
     return;
@@ -1803,4 +1893,17 @@ if (isTauri()) {
     await refreshStatus({ silent: true });
   })();
   window.setInterval(() => { if (!busy) void refreshStatus({ silent: true, poll: true }); }, 5000);
+} else {
+  // Browser preview: when the Vite dev server runs with PROXY_ROUTER_PREVIEW_LIVE=1,
+  // load the real installed dashboard state so the country list shows every
+  // WireGuard config stored in proxy-router instead of the demo fixture.
+  void (async () => {
+    livePreview = await hasLivePreview();
+    if (!livePreview) return;
+    try { installDashboardState(await getDashboardState(), false); }
+    catch { /* keep fixture state */ }
+    try { exitMap = await getExitMap(); exitMapError = null; } catch { /* ignore */ }
+    try { await refreshStatus({ silent: true }); } catch { /* ignore */ }
+    render();
+  })();
 }

@@ -68,6 +68,7 @@ export interface Snapshot {
 }
 
 const STORAGE_KEY = 'proxy-router.dashboard.state.v2';
+const LAYOUT_CHOICE_KEY = 'proxy-router.dashboard.layout.v3';
 export function parseProfileExport(raw: string): Omit<Profile, 'id' | 'updatedAt'> {
   let value: { proxyRouterProfile?: unknown; profile?: Partial<Profile> };
   try { value = JSON.parse(raw); }
@@ -104,7 +105,7 @@ const defaultState: Snapshot = {
     { id: 'wireguard', name: 'WireGuard', kind: 'wireguard', status: 'degraded', latency: 112, server: 'wg-no-free-9', servers: ['wg-no-free-9', 'wg-no-free-12'] },
   ],
   settings: { launchAtLogin: false, closeToTray: true, disconnectOnNetworkLoss: true, autoSwitch: true, switchAfterErrors: 5, proxyPort: 2080, fullTunnel: false, logLevel: 'normal', tailscale: { mode: 'pause-tailscale' } },
-  theme: { scheme: 'dark', accent: 'signal', density: 'compact', layout: 'horizontal', contrast: 'standard', motionSpeed: 'normal', reducedMotion: false },
+  theme: { scheme: 'dark', accent: 'signal', density: 'compact', layout: 'console', contrast: 'standard', motionSpeed: 'normal', reducedMotion: false },
   logs: ['Dashboard ready', 'Profile “School access” selected', 'Selective routing is active'], lastAction: 'Ready',
 };
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
@@ -129,11 +130,18 @@ export class LocalController {
   private data: Snapshot;
   constructor() {
     const saved = readStored(STORAGE_KEY);
+    const chosenLayout = readStored(LAYOUT_CHOICE_KEY);
+    const validChoice = chosenLayout === 'vertical' || chosenLayout === 'horizontal' || chosenLayout === 'sidebar' || chosenLayout === 'console';
     try {
       const initial = saved ? this.validate(JSON.parse(saved)) : clone(defaultState);
+      if (validChoice) initial.theme.layout = chosenLayout as LayoutPreset;
       // A saved UI snapshot is not proof that the router is still connected after relaunch.
       this.data = { ...initial, connection: 'disconnected' };
-    } catch { this.data = clone(defaultState); }
+    } catch {
+      const initial = clone(defaultState);
+      if (validChoice) initial.theme.layout = chosenLayout as LayoutPreset;
+      this.data = initial;
+    }
     writeStored(STORAGE_KEY, JSON.stringify(this.data));
   }
   private validate(value: unknown): Snapshot {
@@ -142,8 +150,12 @@ export class LocalController {
     if (!Array.isArray(candidate.profiles) || !Array.isArray(candidate.providers) || !candidate.settings || !candidate.theme) throw new Error('Invalid saved state');
     const profiles = candidate.profiles.map(profile => ({ ...profile, autoSubdomains: profile.autoSubdomains === true }));
     const savedTailscale = (candidate.settings as Partial<Settings>).tailscale;
-    const savedLayout = candidate.theme.layout;
-    const layout = savedLayout === 'vertical' || savedLayout === 'horizontal' || savedLayout === 'sidebar' || savedLayout === 'console' ? savedLayout : defaultState.theme.layout;
+    // Default the dashboard to the newer Console UI once; a layout the user
+    // explicitly picked in Appearance is remembered from then on.
+    const chosenLayout = readStored(LAYOUT_CHOICE_KEY);
+    const layout = chosenLayout === 'vertical' || chosenLayout === 'horizontal' || chosenLayout === 'sidebar' || chosenLayout === 'console'
+      ? chosenLayout as LayoutPreset
+      : defaultState.theme.layout;
     return { ...clone(defaultState), ...clone(candidate), profiles, settings: { ...clone(defaultState.settings), ...candidate.settings, tailscale: { mode: savedTailscale?.mode ?? defaultState.settings.tailscale.mode } }, theme: { ...clone(defaultState.theme), ...candidate.theme, layout } };
   }
   snapshot(): Snapshot { return clone(this.data); }
@@ -236,13 +248,18 @@ export class LocalController {
   async simulateOutage(providerId: string, offline: boolean): Promise<Snapshot> { const provider = this.data.providers.find(item => item.id === providerId); if (!provider) throw new Error('Provider not found'); provider.status = offline ? 'offline' : 'healthy'; if (offline && this.activeProfile().providerId === providerId) this.data.connection = 'degraded'; return this.settle(offline ? `${provider.name} marked unavailable` : `${provider.name} recovered`); }
   async updateSettings(patch: Partial<Settings>): Promise<Snapshot> { this.data.settings = { ...this.data.settings, ...patch }; return this.settle('Settings saved'); }
   async updateTailscale(patch: Partial<Settings['tailscale']>): Promise<Snapshot> { this.data.settings.tailscale = { ...this.data.settings.tailscale, ...patch }; return this.settle('Tailscale settings saved'); }
-  async updateTheme(patch: Partial<ThemeSettings>): Promise<Snapshot> { this.data.theme = { ...this.data.theme, ...patch }; return this.settle('Appearance saved'); }
+  async updateTheme(patch: Partial<ThemeSettings>): Promise<Snapshot> {
+    if (patch.layout) writeStored(LAYOUT_CHOICE_KEY, patch.layout);
+    this.data.theme = { ...this.data.theme, ...patch };
+    return this.settle('Appearance saved');
+  }
   activeProfile(): Profile { return this.data.profiles.find(profile => profile.id === this.data.activeProfileId) ?? this.data.profiles[0]; }
   exportProfile(profileId = this.data.activeProfileId): string { const profile = this.data.profiles.find(item => item.id === profileId); if (!profile) throw new Error('Profile not found'); return JSON.stringify({ proxyRouterProfile: 1, profile }, null, 2); }
   async importProfile(raw: string): Promise<Snapshot> {
     return this.saveProfile(parseProfileExport(raw));
   }
   setPreviewLayout(layout: LayoutPreset): Snapshot {
+    writeStored(LAYOUT_CHOICE_KEY, layout);
     this.data.theme.layout = layout;
     return this.commit(`Layout set to ${layout}`);
   }
@@ -383,7 +400,11 @@ export interface DashboardState {
 }
 
 export async function getDashboardState(): Promise<DashboardState> {
-  if (!isTauri()) throw new Error('Saved profiles require the desktop app');
+  if (!isTauri()) {
+    const local = await localBridge<DashboardState>('state');
+    if (local) return local;
+    throw new Error('Saved profiles require the desktop app');
+  }
   return await invoke<DashboardState>('get_dashboard_state');
 }
 
@@ -480,12 +501,54 @@ export async function removeRoute(id: string): Promise<void> {
 export function reportNavigationDone(atMs: number): void { if (isTauri()) void invoke('preview_navigation_done', { atMs }).catch(() => {}); }
 export function reportPreviewFrame(atMs?: number): void { if (isTauri()) void invoke('preview_rendered', { atMs: atMs ?? null }).catch(() => {}); }
 
+/** Optional dev-server bridge (PROXY_ROUTER_PREVIEW_LIVE=1) that serves the
+ * real installed dashboard state to the browser preview. Returns null when the
+ * bridge is absent, so Playwright and static builds keep the demo fixture. */
+async function localBridge<T>(action: string, body?: unknown): Promise<T | null> {
+  if (isTauri() || typeof fetch === 'undefined') return null;
+  try {
+    const response = await fetch(`/__local/dashboard/${action}`, {
+      method: action === 'available' ? 'GET' : 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: action === 'available' ? undefined : JSON.stringify(body ?? {}),
+    });
+    if (!response.ok) return null;
+    return await response.json() as T;
+  } catch { return null; }
+}
+
+export async function hasLivePreview(): Promise<boolean> {
+  const info = await localBridge<{live?: boolean} | null>('available');
+  return info?.live === true;
+}
+
 export async function getExitMap(): Promise<ExitMap> {
-  if (!isTauri()) throw new Error('The country map uses installed exits in the desktop app');
+  if (!isTauri()) {
+    const local = await localBridge<ExitMap>('exit-map');
+    if (local) return local;
+    throw new Error('The country map uses installed exits in the desktop app');
+  }
   return await invoke<ExitMap>('get_exit_map');
 }
 
+export async function resolveExitCountries(): Promise<{resolved: number; cached: number; countries: number}> {
+  if (!isTauri()) {
+    const local = await localBridge<{resolved: number; cached: number; countries: number}>('geo-lookup');
+    if (local) return local;
+  }
+  return await invoke<{resolved: number; cached: number; countries: number}>('resolve_exit_countries');
+}
+
+export async function importWireguardProfiles(providerId: string, paths: string[]): Promise<{imported: number; skipped: number; state: DashboardState}> {
+  if (!isTauri()) throw new Error('Importing WireGuard files runs in the desktop app');
+  return await invoke<{imported: number; skipped: number; state: DashboardState}>('import_wireguard_profiles', { providerId, paths });
+}
+
 export async function setProviderCountry(providerId: string, country: string | null): Promise<DashboardState> {
+  if (!isTauri()) {
+    const local = await localBridge<DashboardState>('country-preference', { providerId, country });
+    if (local) return local;
+  }
   return await invoke<DashboardState>('set_provider_country', { providerId, country });
 }
 

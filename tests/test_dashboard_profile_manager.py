@@ -721,3 +721,36 @@ def test_dashboard_cli_parses_exit_map_and_country_preference():
     assert args.id == "proton" and args.country == "US"
     args = parser.parse_args(["dashboard", "country-preference", "--id", "proton"])
     assert args.country == ""
+
+
+def test_import_provider_profiles_dedupes_by_peer_and_accepts_folders(tmp_path):
+    _country_pool(tmp_path, {"proton": {"directory": "providers/proton"}}, {"15-US-1": ""})
+    incoming = tmp_path / "incoming"
+    incoming.mkdir()
+    (incoming / "wg-NO-FREE-7.conf").write_text(WIREGUARD.replace("vpn.example.test", "95.173.205.166") + "# NO-FREE#7\n")
+    (incoming / "wg-NO-FREE-7 (1).conf").write_text(WIREGUARD.replace("vpn.example.test", "95.173.205.166") + "# NO-FREE#7\n")
+    (incoming / "wg-CH-FREE-4.conf").write_text(WIREGUARD.replace("vpn.example.test", "138.199.6.179") + "# CH-FREE#4\n")
+    result = manager.import_provider_profiles(tmp_path, "proton", [str(incoming)])
+    assert result["imported"] == 2
+    assert result["skipped"] == 1
+    provider = next(p for p in result["state"]["providers"] if p["id"] == "proton")
+    assert provider["serverCountries"]["15-US-1"] == "US"
+    assert provider["serverCountries"]["wg-NO-FREE-7"] == "NO"
+    assert provider["serverCountries"]["wg-CH-FREE-4"] == "CH"
+    assert sorted(provider["servers"]) == ["15-US-1", "wg-CH-FREE-4", "wg-NO-FREE-7"]
+    # importing the same folder again is a no-op
+    again = manager.import_provider_profiles(tmp_path, "proton", [str(incoming)])
+    assert again["imported"] == 0 and again["skipped"] == 3
+
+
+def test_resolve_endpoint_countries_caches_peer_labels_without_network(tmp_path):
+    _country_pool(tmp_path, {"proton": {"directory": "providers/proton"}}, {"15-US-1": ""})
+    directory = tmp_path / "providers" / "proton"
+    (directory / "opaque.conf").write_text("[Interface]\nPrivateKey = x\n[Peer]\n# JP-FREE#18\nEndpoint = 149.88.103.48:51820\n")
+    summary = manager.resolve_endpoint_countries(tmp_path, timeout=0.1)
+    assert summary["resolved"] == 0
+    cache = json.loads((tmp_path / "state" / "endpoint-countries.json").read_text())
+    assert cache["endpoints"]["149.88.103.48"] == "JP"
+    state = manager.state(tmp_path)
+    provider = next(p for p in state["providers"] if p["id"] == "proton")
+    assert provider["serverCountries"]["opaque"] == "JP"

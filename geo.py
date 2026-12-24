@@ -263,6 +263,11 @@ COUNTRIES: dict[str, tuple[str, float, float]] = {
 }
 
 _CONF_COUNTRY = re.compile(r"(?im)^\s*#\s*(?:country|location)\s*[:=]\s*([A-Za-z]{2})\s*$")
+# Proton's own labels inside [Peer] / [Interface]: ``# NO-FREE#7``, ``# JP#12``,
+# ``# NL-PLUS#4``, ``# US-FREE#108 (1)``. Uppercase ISO + tier token so lowercase
+# words like ``no`` in prose never count as Norway.
+_PEER_LABEL_COUNTRY = re.compile(r"(?m)^\s*#\s*([A-Z]{2})-(?:FREE|PLUS|BASIC|TIER\d+)#\d+\b")
+_LABEL_COUNTRY = re.compile(r"(?m)^\s*#\s*([A-Z]{2})#\d+\b")
 _SPLIT = re.compile(r"[^A-Za-z0-9]+")
 
 
@@ -294,22 +299,55 @@ def country_info(code: object) -> dict[str, object] | None:
     return {"code": number, "name": name, "lat": lat, "lon": lon, "flag": flag(number)}
 
 
-def profile_country(path: object) -> str | None:
-    """Country of one WireGuard profile: an explicit ``# Country: XX`` comment
-    first, then an uppercase ISO token in the stem (for example
-    ``15-US-FREE-36``). Lowercase words such as ``no`` never count."""
+def profile_country(path: object, endpoint_cache: dict[str, str] | None = None) -> str | None:
+    """Country of one WireGuard profile, most reliable signal first:
+
+    1. explicit ``# Country: XX`` comment;
+    2. Proton peer label comment (``# NO-FREE#7``) — catches ``wg-no-free-7.conf``;
+    3. uppercase ISO token in the filename stem (``15-US-FREE-36``);
+    4. cached endpoint IP -> country lookup (``endpoint_cache``) for configs whose
+       filename and comments carry no country at all.
+    """
     file = Path(path)
     try:
         with file.open("r", encoding="utf-8", errors="replace") as handle:
-            head = handle.read(4096)
+            head = handle.read(8192)
     except OSError:
         head = ""
     explicit = _CONF_COUNTRY.search(head)
     if explicit and explicit.group(1).upper() in COUNTRIES:
         return explicit.group(1).upper()
+    for pattern in (_PEER_LABEL_COUNTRY, _LABEL_COUNTRY):
+        label = pattern.search(head)
+        if label and label.group(1) in COUNTRIES:
+            return label.group(1)
     for token in _SPLIT.split(file.stem):
         if token in COUNTRIES:
             return token
+    if endpoint_cache:
+        host = profile_endpoint_host(head)
+        return normalize_pin(endpoint_cache.get(host)) if host else None
+    return None
+
+
+def profile_endpoint_host(head: str) -> str | None:
+    """Endpoint hostname/IP from raw WireGuard text (uncommented lines only)."""
+    in_peer = False
+    for raw_line in head.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_peer = line.lower() == "[peer]"
+            continue
+        if in_peer and "=" in line:
+            key, value = line.split("=", 1)
+            if key.strip().lower() == "endpoint":
+                value = value.strip()
+                if value.startswith("["):
+                    end = value.find("]")
+                    return value[1:end] if end > 0 else None
+                return value.rsplit(":", 1)[0] if ":" in value else value
     return None
 
 

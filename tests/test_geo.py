@@ -88,3 +88,29 @@ def test_country_info_and_flag():
     assert geo.country_info(None) is None
     assert geo.flag("US") == "\U0001F1FA\U0001F1F8"
     assert geo.flag("ZZ") == ""
+
+
+def test_profile_country_reads_proton_peer_label_for_lowercase_files(tmp_path):
+    conf = tmp_path / "wg-no-free-7.conf"
+    conf.write_text("[Interface]\nPrivateKey = x\n\n[Peer]\n# NO-FREE#7\nPublicKey = y\nEndpoint = 95.173.205.166:51820\n")
+    assert geo.profile_country(conf) == "NO"
+
+    plus = tmp_path / "random.conf"
+    plus.write_text("[Peer]\n# NL-PLUS#4\n")
+    assert geo.profile_country(plus) == "NL"
+
+    generic = tmp_path / "custom.conf"
+    generic.write_text("[Peer]\n# CH#12\n")
+    assert geo.profile_country(generic) == "CH"
+
+    prose = tmp_path / "notes.conf"
+    prose.write_text("# no country here\n[Interface]\n")
+    assert geo.profile_country(prose) is None
+
+
+def test_profile_country_uses_endpoint_cache_when_names_are_opaque(tmp_path):
+    conf = tmp_path / "wireguard.conf"
+    conf.write_text("[Interface]\nPrivateKey = x\n[Peer]\nPublicKey = y\nEndpoint = 203.0.113.9:51820\n")
+    assert geo.profile_country(conf) is None
+    assert geo.profile_country(conf, {"203.0.113.9": "sg"}) == "SG"
+    assert geo.profile_country(conf, {"198.51.100.1": "US"}) is None

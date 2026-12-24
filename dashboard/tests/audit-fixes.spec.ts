@@ -1,5 +1,14 @@
 import {test, expect} from '@playwright/test';
 
+// These specs cover the legacy Horizontal Home/pages; the dashboard now
+// defaults to the Console layout, so pin the explicit legacy layout choice.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'horizontal'); } catch {}
+  });
+});
+
+
 test('missing provider config shows feedback inside the open editor', async ({page}) => {
   await page.goto('/#providers');
   await page.locator('.provider-instances').getByRole('button', {name:/Proton VPN/}).click();

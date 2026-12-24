@@ -1,8 +1,11 @@
 import {test, expect} from '@playwright/test';
 
-test('browser preview opens a visible searchable country list on the default Home', async ({page}) => {
+test('browser preview Horizontal Home keeps the searchable country panel', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   await page.goto('/');
+  await page.getByRole('link', {name: 'Appearance', exact: true}).click();
+  await page.getByRole('button', {name: /^Horizontal/}).click();
+  await page.getByRole('link', {name: 'Home', exact: true}).click();
   const panel = page.locator('.country-panel');
   await expect(panel).toBeVisible();
   const rows = panel.locator('button.country-row');
@@ -35,9 +38,9 @@ test('browser preview opens a visible searchable country list on the default Hom
   await expect(rows.nth(0)).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('browser preview Console Overview shows the same country list', async ({page}) => {
+test('browser preview opens the newer Console Overview by default with the country list', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
-  await page.goto('/?layout=console');
+  await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('data-layout', 'console');
   const hero = page.locator('.hero');
   await expect(hero.locator('button.country-row')).toHaveCount(4);

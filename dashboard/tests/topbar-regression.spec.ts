@@ -1,5 +1,14 @@
 import {test, expect} from '@playwright/test';
 
+// These specs cover the legacy Horizontal Home/pages; the dashboard now
+// defaults to the Console layout, so pin the explicit legacy layout choice.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'horizontal'); } catch {}
+  });
+});
+
+
 /**
  * Iteration 1 fix — the breadcrumb/title heading belongs to the sidebar preset
  * only, at every viewport. All other presets keep the original single-line

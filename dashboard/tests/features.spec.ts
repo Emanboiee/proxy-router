@@ -1,6 +1,15 @@
 import {selectWeb} from './select-web';
 import { test, expect } from '@playwright/test';
 
+// These specs cover the legacy Horizontal Home/pages; the dashboard now
+// defaults to the Console layout, so pin the explicit legacy layout choice.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'horizontal'); } catch {}
+  });
+});
+
+
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Disconnected', exact: true })).toBeVisible();
