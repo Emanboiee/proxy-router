@@ -5,6 +5,7 @@ import {connectionControls, countryList} from './server-controls';
 import './tokens.css';
 import './style.css';
 import './console.css';
+import './home-redesign.css';
 import {hydrateConsoleLogos, logoSource} from './console-logos';
 import { LocalController, manageDashboardServer, saveServerPreference, switchDashboardServer, applyEngineAction, applyDashboardProfile, deleteDashboardProfile, deleteDashboardProvider, getCachedLiveStatus, getDashboardState, getLiveStatus, getPreviewStatus, getExitMap, setProviderCountry, reportNavigationDone, reportPreviewFrame, saveDashboardProfile, saveDashboardProvider, setTrayStatus, states, type Accent, type Connection, type DashboardState, type ExitMap, type Density, type FallbackMode, type LayoutPreset, type MotionSpeed, type PreviewState, type Profile, type Provider, type ProviderKind, type RouteMode, type Scheme, type Snapshot, type Status, type TailscaleMode } from './controller';
 import { open as openNativeFile } from '@tauri-apps/plugin-dialog';
@@ -267,21 +268,31 @@ function chooseProfileOption(option: HTMLElement): void {
   } else if (option.dataset.profileOption) void selectProfile(option.dataset.profileOption);
 }
 
+const homeShieldSvg = `<svg viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+  <circle class="shield-orbit" cx="60" cy="60" r="54" />
+  <path class="shield-body" d="M60 22 94 34v25c0 21-14.5 34.5-34 40-19.5-5.5-34-19-34-40V34l34-12Z" />
+  <path class="shield-bolt" d="M63 45 50 64h11l-4 13 14-20H60l3-12Z" />
+</svg>`;
+
+function homeProfileControl(label = 'Mode'): string {
+  const profile = activeProfile();
+  return `<div class="mode-selector home-profile-select" data-profile-picker><span id="home-profile-label">${esc(label)}</span><span class="select-wrap custom-select"><button type="button" role="combobox" class="select-trigger" id="home-profile" data-profile-trigger aria-labelledby="home-profile-label" aria-haspopup="listbox" aria-expanded="false" aria-controls="home-profile-options"><span class="select-value">${esc(profile.name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="home-profile-options" role="listbox" aria-labelledby="home-profile-label" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></span></div>`;
+}
+
 function homePage(): string {
   if (isTauri()) return liveHomePage();
-  const [title, description] = statusTitle(); const profile = activeProfile(); const provider = activeProvider();
-  const action = previewState === 'connected' ? button('Disconnect', 'disconnect', 'danger') : previewState === 'disconnected' ? button('Connect', 'connect', 'primary') : previewState === 'failed' || previewState === 'stale' ? button('Refresh preview', 'refresh', 'primary') : button('Reconnect', 'reconnect', 'primary');
-  const routeInfo = profile.routeMode === 'selective' ? `${profile.domains.length} ${profile.domains.length === 1 ? 'site' : 'sites'}` : routeLabel(profile.routeMode);
-  const compactStatus = `${provider ? `${provider.name} · ${provider.latency ?? '—'} ms` : 'Direct'} · ${routeInfo} · ${fallbackLabel(profile.fallback)}`;
+  const [title, description] = statusTitle();
+  const action = previewState === 'connected' ? button('Disconnect', 'disconnect', 'quiet home-connect-btn') : previewState === 'disconnected' ? button('Connect', 'connect', 'primary home-connect-btn') : previewState === 'failed' || previewState === 'stale' ? button('Refresh preview', 'refresh', 'primary home-connect-btn') : button('Reconnect', 'reconnect', 'primary home-connect-btn');
+  const exitCountry = homeCountryExitLabel();
   return `<section class="page-section home-page" data-state="${previewState}">
-    <div class="connection-hero">
-      <div class="connection-emblem" aria-hidden="true"><img src="/gremlin-cat-goblin-cat.gif" alt="" width="88" height="88" decoding="async"></div>
-      <h1 tabindex="-1">${title}</h1>
+    <div class="connection-hero home-hero-card">
+      <div class="connection-emblem" aria-hidden="true">${homeShieldSvg}</div>
+      <div class="hero-status-line"><span class="status-dot" aria-hidden="true"></span><h1 tabindex="-1">${title}</h1></div>
       <p class="lead">${description}</p>
       <div class="hero-actions">${action}</div>
       ${heroActionError()}
-      <div class="mode-selector" data-profile-picker><span id="home-profile-label">Mode</span><span class="select-wrap custom-select"><button type="button" role="combobox" class="select-trigger" id="home-profile" data-profile-trigger aria-labelledby="home-profile-label" aria-haspopup="listbox" aria-expanded="false" aria-controls="home-profile-options"><span class="select-value">${esc(profile.name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="home-profile-options" role="listbox" aria-labelledby="home-profile-label" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></span></div>
-      <p class="connection-status" aria-label="Connection status"><span>${esc(compactStatus)}</span><a class="text-link" href="#profiles">Edit profile <span aria-hidden="true">↗</span></a></p>
+      <p class="home-next-exit">${exitCountry ? `Next exit · <strong>${esc(exitCountry)}</strong>` : 'Next exit · Automatic'}</p>
+      ${homeProfileControl('Mode')}
     </div>
     <div class="home-country-slot">${homeCountrySelector()}</div>
   </section>`;
@@ -520,27 +531,48 @@ function consoleCountryHero(): string {
 }
 
 /**
- * Default Home country selector: one dominant current-country subject beside
- * an always-visible searchable list of installed exit countries.
+ * Default Home country selector: a single locations pane scoped to a WireGuard
+ * provider, with a dominant current-country summary and an always-visible list.
  */
-function homeCountrySelector(): string {
+function homeCountryProviderId(): string {
   const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
-  if (selectable.length && !selectable.some(provider => provider.id === selectedServerProvider)) {
-    selectedServerProvider = selectable[0].id;
-  }
-  const chosen = selectable.find(provider => provider.id === selectedServerProvider) ?? selectable[0];
+  if (!selectable.length) return '';
+  if (selectable.some(provider => provider.id === selectedServerProvider)) return selectedServerProvider;
+  const activeProviderId = snapshot.profiles.find(profile => profile.id === snapshot.activeProfileId)?.providerId;
+  const preferred = selectable.find(provider => provider.id === activeProviderId) ?? selectable[0];
+  selectedServerProvider = preferred.id;
+  return preferred.id;
+}
+
+function homeCountryExitLabel(): string | null {
+  const providerId = homeCountryProviderId();
+  const chosen = snapshot.providers.find(provider => provider.id === providerId);
+  if (!chosen) return null;
+  const pin = chosen.preferredCountry ?? '';
+  if (pin) return countryName(pin);
+  return null;
+}
+
+function homeCountrySelector(): string {
+  const providerId = homeCountryProviderId();
+  const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
+  const chosen = selectable.find(provider => provider.id === providerId);
   if (!chosen) return '';
   const pin = chosen.preferredCountry ?? '';
   const activeCountry = chosen.serverCountries?.[chosen.server] ?? '';
   const shown = pin || activeCountry;
   const flag = shown ? countryFlag(shown) : '🌐';
   const name = shown ? countryName(shown) : 'Automatic';
+  const summary = pin ? `Pinned to ${name}` : previewState === 'connected' ? `Active exit: ${name}` : 'Automatic · any installed country';
+  const providerPicker = selectable.length > 1
+    ? `<label class="country-provider-label" for="home-country-provider">Provider</label><select id="home-country-provider" class="country-provider-select" ${busy ? 'disabled' : ''}>${selectable.map(provider => `<option value="${esc(provider.id)}" ${provider.id === chosen.id ? 'selected' : ''}>${esc(provider.name)}</option>`).join('')}</select>`
+    : `<span class="country-provider-static">${esc(chosen.name)}</span>`;
   return `<section class="country-panel" aria-label="Choose an exit country">
     <div class="country-current">
       <span class="country-current-flag" aria-hidden="true">${flag}</span>
-      <h2 class="country-current-name">${esc(name)}</h2>
-      <p class="country-current-sub">${esc(chosen.name)} · ${pin ? `pinned to ${esc(name)}` : 'any installed country'}</p>
+      <div class="country-current-copy"><h2 class="country-current-name">${esc(name)}</h2><p class="country-current-sub">${summary} · ${pin ? esc(chosen.server || 'Unknown') : 'use any installed country'}</p></div>
     </div>
+    <div class="country-pane-head"><h3 class="country-locations-title">Locations</h3>${providerPicker}</div>
     ${countryList(chosen, busy)}
   </section>`;
 }
@@ -578,17 +610,16 @@ function liveHomePage(): string {
   const configNote = hasCurrentConfig
     ? ''
     : `<p class="muted">${engineConfigUnavailable ? 'Could not read the current engine configuration. Preset and route values are unknown.' : 'Checking the current engine configuration. Preset and route values are unknown.'}</p>`;
-  const action = previewState === 'connected' ? button('Disconnect', 'disconnect', 'danger') : previewState === 'disconnected' ? button('Connect', 'connect', 'primary') : previewState === 'failed' || previewState === 'stale' ? button('Refresh status', 'refresh', 'primary') : button('Reconnect', 'reconnect', 'primary');
+  const action = previewState === 'connected' ? button('Disconnect', 'disconnect', 'quiet home-connect-btn') : previewState === 'disconnected' ? button('Connect', 'connect', 'primary home-connect-btn') : previewState === 'failed' || previewState === 'stale' ? button('Refresh status', 'refresh', 'primary home-connect-btn') : button('Reconnect', 'reconnect', 'primary home-connect-btn');
   return `<section class="page-section home-page" data-state="${previewState}">
-    <div class="connection-hero">
-      <div class="connection-emblem" aria-hidden="true"><img src="/gremlin-cat-goblin-cat.gif" alt="" width="88" height="88" decoding="async"></div>
-      <h1 tabindex="-1">${title}</h1>
+    <div class="connection-hero home-hero-card">
+      <div class="connection-emblem" aria-hidden="true">${homeShieldSvg}</div>
+      <div class="hero-status-line"><span class="status-dot" aria-hidden="true"></span><h1 tabindex="-1">${title}</h1></div>
       <p class="lead">${description}</p>
-      <p class="badge" id="live-vpn-mode" aria-label="Live VPN mode">${esc(modeLabel())}</p>
-      ${vpnModeControl()}
+      <div class="hero-mode-row"><p class="badge" id="live-vpn-mode" aria-label="Live VPN mode">${esc(modeLabel())}</p>${vpnModeControl()}</div>
       <div class="hero-actions">${action}</div>
       ${heroActionError()}
-      ${dashboardStateReady && snapshot.profiles.length ? `<div class="mode-selector" data-profile-picker><span id="home-profile-label">Profile</span><span class="select-wrap custom-select"><button type="button" role="combobox" class="select-trigger" id="home-profile" data-profile-trigger aria-labelledby="home-profile-label" aria-haspopup="listbox" aria-expanded="false" aria-controls="home-profile-options"><span class="select-value">${esc(activeProfile().name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="home-profile-options" role="listbox" aria-labelledby="home-profile-label" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></span></div>` : ''}
+      ${dashboardStateReady && snapshot.profiles.length ? homeProfileControl('Profile') : ''}
 
       <p class="connection-status" aria-label="Live engine configuration"><span>Preset: <strong id="active-preset">${esc(preset)}</strong> · Providers: ${providerSummary} · Routes: ${esc(routeSummary)} · Latency: ${esc(latency)}</span><a class="text-link" href="#profiles">Manage routes <span aria-hidden="true">↗</span></a></p>
       <p class="connection-status" id="home-network-status"><span>Wi-Fi auto-switch: <strong>${networkState ? networkState.auto ? 'On' : 'Off' : 'Unknown'}</strong> · Network-loss protection: <strong>${networkState ? networkState.disconnect_on_loss !== false ? 'On' : 'Off' : 'Unknown'}</strong></span><a class="text-link" href="#connectivity">Network settings <span aria-hidden="true">↗</span></a></p>
@@ -598,7 +629,7 @@ function liveHomePage(): string {
         <details class="home-route-details"><summary>Current routing</summary>${configNote}<ul class="route-list" id="home-engine-routes">${routeRows || (hasCurrentConfig ? '<li class="muted">No routes configured.</li>' : '')}</ul></details>
       </details>
     </div>
-    ${homeCountrySelector()}
+    <div class="home-country-slot">${homeCountrySelector()}</div>
   </section>`;
 }
 
@@ -1494,7 +1525,7 @@ app.addEventListener('change', event => {
     const exitNode = app.querySelector<HTMLInputElement>('[name="tailscaleExitNode"]');
     if (exitNode) exitNode.required = kind === 'tailscale';
   }
-  else if (target.id==='server-provider') {selectedServerProvider=target.value;render();}
+  else if (target.id==='server-provider' || target.id==='home-country-provider') {selectedServerProvider=target.value;render();}
   else if (target.id==='preferred-country') void chooseCountry(target.value);
   else if (target.dataset.serverProvider) void perform(() => controller.setServer(target.dataset.serverProvider!, target.value));
   else if (target.hasAttribute('data-theme-scheme')) void perform(() => controller.updateTheme({ scheme: target.value as Scheme }));

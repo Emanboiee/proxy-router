@@ -1,0 +1,351 @@
+/* Home / Overview redesign: deep-navy instrument palette, two balanced cards,
+   crisp SVG shield emblem, dominant connect action, clean location list. */
+
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) {
+  --canvas: #0B1220;
+  --surface: #131D2E;
+  --raised: #1B2940;
+  --raised-2: #243754;
+  --ink: #F2F6FC;
+  --muted: #94A6C0;
+  --line: rgba(148, 178, 224, .14);
+  --line-strong: rgba(148, 178, 224, .28);
+  --accent: #2563EB;
+  --accent-strong: #1D4ED8;
+  --accent-ink: #FFFFFF;
+  --success: #34D399;
+  --warning: #FBBF24;
+  --error: #F87171;
+  --focus: #7CB5FF;
+  --border: 1px solid var(--line);
+  --radius: 14px;
+}
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .rail,
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .topbar {
+  background: var(--surface);
+}
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .rail { padding-block: 10px; min-height: 60px; }
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .topbar {
+  min-height: 52px; padding-block: 8px; font-size: 13px;
+}
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .badge {
+  color: var(--muted); font-size: 12px; font-weight: 500;
+}
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) nav a {
+  min-height: 44px; border-radius: 10px; font-size: 14px;
+}
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) #app[data-page="home"] nav a[href="#home"],
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) nav a.current {
+  background: rgba(59, 139, 255, .14);
+  color: var(--ink);
+  box-shadow: inset 3px 0 var(--accent);
+}
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .rail-logo {
+  border-color: rgba(59, 139, 255, .4); border-radius: 9px;
+}
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) main {
+  background: radial-gradient(ellipse 60% 55% at 26% 38%, rgba(59, 139, 255, .09), transparent 72%), var(--canvas);
+  padding-block: 24px;
+}
+
+html:not([data-layout="console"]) .home-page {
+  max-width: 1180px;
+  margin: 0 auto;
+  text-align: left;
+}
+html:not([data-layout="console"]) .home-page > .connection-hero.home-hero-card {
+  background: var(--surface);
+  border: var(--border);
+  border-radius: 20px;
+  padding: 32px 28px;
+  margin: 0;
+  max-width: none;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .22);
+}
+html:not([data-layout="console"]) .home-page .connection-emblem,
+html:not([data-layout="console"]) .overview-v3 .connection-emblem {
+  width: 116px; height: 116px; border: 0; border-radius: 50%; background: transparent;
+  margin: 0 auto 18px; padding: 0; overflow: visible; position: relative;
+  display: grid; place-items: center;
+}
+html:not([data-layout="console"]) .home-page .connection-emblem svg {
+  width: 116px; height: 116px; display: block;
+}
+.shield-orbit { fill: rgba(59, 139, 255, .05); stroke: rgba(59, 139, 255, .22); stroke-width: 1.2; stroke-dasharray: 4 5; }
+.shield-body { fill: rgba(59, 139, 255, .14); stroke: #3B8BFF; stroke-width: 2.4; stroke-linejoin: round; }
+.shield-bolt { fill: #3B8BFF; }
+.home-page[data-state="connected"] .shield-body { fill: rgba(52, 211, 153, .14); stroke: #34D399; }
+.home-page[data-state="connected"] .shield-bolt { fill: #34D399; }
+.home-page[data-state="connected"] .shield-orbit { fill: rgba(52, 211, 153, .06); stroke: rgba(52, 211, 153, .3); }
+
+.hero-status-line {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; min-width: 0;
+}
+.hero-status-line .status-dot { width: 9px; height: 9px; box-shadow: none; flex: 0 0 auto; }
+.home-page[data-state="disconnected"] .hero-status-line .status-dot { background: #64748B; box-shadow: none; }
+.home-page[data-state="connected"] .hero-status-line .status-dot { background: var(--success); box-shadow: 0 0 0 4px rgba(52, 211, 153, .14); }
+html:not([data-layout="console"]) .home-page .hero-status-line h1,
+html:not([data-layout="console"]) .polished-preview .home-page .hero-status-line h1 {
+  margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -.02em; line-height: 1.2; color: var(--ink);
+}
+html:not([data-layout="console"]) .home-page .lead {
+  margin: 10px 0 22px; font-size: 14px; color: var(--muted); max-width: 40ch; text-align: center;
+}
+html:not([data-layout="console"]) .home-page .hero-actions { justify-content: center; width: 100%; margin: 0; }
+html:not([data-layout="console"]) .home-page .hero-actions button.home-connect-btn {
+  min-height: 52px; min-width: min(100%, 248px); border-radius: 999px; font-size: 15px; font-weight: 600;
+  padding: 0 28px; letter-spacing: -.01em;
+}
+html:not([data-layout="console"]) .home-page button.primary.home-connect-btn {
+  background: #2563EB; color: #FFFFFF; border: 1px solid #2563EB;
+}
+html:not([data-layout="console"]) .home-page button.primary.home-connect-btn:hover:not(:disabled) {
+  background: #1D4ED8; border-color: #1D4ED8;
+}
+html:not([data-layout="console"]) .home-page button.quiet.home-connect-btn {
+  background: var(--raised); color: var(--ink); border: 1px solid var(--line-strong);
+}
+
+html:not([data-layout="console"]) .home-page .overview-v3 .visual-status-strip,
+html:not([data-layout="console"]) .overview-v3 .home-page .visual-status-strip {
+  width: 100%; max-width: 100%; margin: 26px 0 0; padding: 14px 0;
+  border-block: 1px solid var(--line); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  text-align: left;
+}
+html:not([data-layout="console"]) .home-page .visual-status-strip > div { padding: 0 10px; border-right: 1px solid var(--line); min-width: 0; }
+html:not([data-layout="console"]) .home-page .visual-status-strip > div:first-child { padding-left: 0; }
+html:not([data-layout="console"]) .home-page .visual-status-strip > div:last-child { border-right: 0; padding-right: 0; }
+html:not([data-layout="console"]) .home-page .visual-status-strip span { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+html:not([data-layout="console"]) .home-page .visual-status-strip strong { font-size: 12px; font-weight: 550; color: var(--ink); }
+html:not([data-layout="console"]) .home-page .visual-status-strip button { min-height: 44px; font-size: 11px; margin-top: 4px; padding: 4px 6px; }
+
+html:not([data-layout="console"]) .home-page .connection-status {
+  display: flex; flex-direction: row; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px;
+  margin: 14px 0 0; font-size: 12px; color: var(--muted); text-align: center;
+}
+html:not([data-layout="console"]) .home-page .connection-status > span { display: inline; }
+html:not([data-layout="console"]) .home-page .connection-status strong { color: var(--ink); font-weight: 550; }
+html:not([data-layout="console"]) .home-page .connection-status .text-link { color: var(--muted); font-size: 12px; text-decoration: none; }
+html:not([data-layout="console"]) .home-page .connection-status .text-link:hover { color: var(--ink); }
+
+html:not([data-layout="console"]) .home-page .mode-selector.home-profile-select {
+  width: 100%; max-width: 340px; margin: 22px auto 0; display: grid; gap: 6px; text-align: left;
+}
+html:not([data-layout="console"]) .home-page .mode-selector.home-profile-select > span:first-child {
+  font-size: 12px; color: var(--muted); font-weight: 500;
+}
+html:not([data-layout="console"]) .home-page .mode-selector .select-trigger {
+  min-height: 44px; width: 100%; background: var(--canvas); border: 1px solid var(--line-strong); color: var(--ink); border-radius: 10px;
+}
+
+html:not([data-layout="console"]) .home-page .badge#live-vpn-mode {
+  display: inline-block; margin: 2px 0 10px; padding: 3px 10px; border-radius: 999px;
+  background: var(--raised); border: 1px solid var(--line); color: var(--muted); font-size: 11px;
+}
+html:not([data-layout="console"]) .home-page .vpn-mode-control,
+html:not([data-layout="console"]) .home-page .selective-tun-control { margin: 4px auto 10px; }
+html:not([data-layout="console"]) .home-page .vpn-mode-control button,
+html:not([data-layout="console"]) .home-page .selective-tun-control button { min-height: 44px; font-size: 12px; }
+
+html:not([data-layout="console"]) .home-page .home-more-details {
+  width: 100%; max-width: 380px; margin: 20px auto 0; border-top: 1px solid var(--line); padding-top: 10px;
+}
+html:not([data-layout="console"]) .home-page .home-more-trigger {
+  width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px;
+  color: var(--muted); font-size: 13px; cursor: pointer; border-radius: 8px;
+}
+html:not([data-layout="console"]) .home-page .home-more-trigger .less-label { display: none; }
+html:not([data-layout="console"]) .home-page .home-more-details[open] .home-more-trigger .more-label { display: none; }
+html:not([data-layout="console"]) .home-page .home-more-details[open] .home-more-trigger .less-label { display: inline; }
+html:not([data-layout="console"]) .home-page .home-route-details { margin-top: 10px; }
+html:not([data-layout="console"]) .home-page .home-route-details > summary {
+  display: flex; align-items: center; justify-content: center; text-align: center; min-height: 44px; font-size: 13px; color: var(--muted); cursor: pointer;
+}
+html:not([data-layout="console"]) .home-page .home-server-controls { text-align: left; margin-top: 12px; }
+html:not([data-layout="console"]) .home-page .home-server-controls select,
+html:not([data-layout="console"]) .home-page .home-server-controls button { min-height: 44px; }
+html:not([data-layout="console"]) .home-page .route-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; font-size: 12px; }
+html:not([data-layout="console"]) .home-page .route-list li { padding: 10px; border-radius: 8px; background: var(--canvas); }
+html:not([data-layout="console"]) .home-page .route-list li span { display: block; color: var(--muted); margin-top: 2px; }
+
+/* Locations pane */
+html:not([data-layout="console"]) .home-page .home-country-slot { min-width: 0; display: flex; }
+html:not([data-layout="console"]) .home-page .country-panel {
+  flex: 1; width: 100%; margin: 0; padding: 0; border: var(--border); border-radius: 20px;
+  background: var(--surface); display: flex; flex-direction: column; overflow: hidden; min-width: 0;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .22);
+}
+html:not([data-layout="console"]) .home-page .country-current {
+  display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px;
+  min-height: 0; padding: 22px 24px; background: rgba(11, 18, 32, .5); border-bottom: 1px solid var(--line); border-radius: 0;
+}
+html:not([data-layout="console"]) .home-page .country-current-flag { font-size: 34px; line-height: 1; flex: 0 0 auto; }
+html:not([data-layout="console"]) .home-page .country-current-copy { min-width: 0; }
+html:not([data-layout="console"]) .home-page .country-current-name {
+  margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -.02em; color: var(--ink); line-height: 1.25; overflow-wrap: anywhere;
+}
+html:not([data-layout="console"]) .home-page .country-current-sub { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+
+html:not([data-layout="console"]) .home-page .country-pane-head {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 16px 24px 4px;
+}
+html:not([data-layout="console"]) .home-page .country-locations-title {
+  margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); letter-spacing: -.01em;
+}
+html:not([data-layout="console"]) .home-page .country-provider-static { font-size: 12.5px; color: var(--muted); }
+html:not([data-layout="console"]) .home-page .country-provider-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html:not([data-layout="console"]) .home-page .country-provider-select {
+  min-height: 44px; background: var(--canvas); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 9px; font-size: 12.5px; padding: 0 12px; max-width: 100%;
+}
+html:not([data-layout="console"]) .home-page .country-picker { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 12px 24px 22px; gap: 12px; }
+html:not([data-layout="console"]) .home-page .country-search-label { font-size: 12px; color: var(--muted); }
+html:not([data-layout="console"]) .home-page .country-search {
+  min-height: 46px; border-radius: 11px; border: 1px solid var(--line-strong); background: var(--canvas); color: var(--ink); font-size: 14px; padding: 0 14px;
+}
+html:not([data-layout="console"]) .home-page .country-list {
+  flex: 1; min-height: 160px; max-height: min(24rem, 46dvh); overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0;
+}
+html:not([data-layout="console"]) .home-page .country-list li[hidden] { display: none; }
+html:not([data-layout="console"]) .home-page .country-row {
+  min-height: 50px; padding: 8px 14px; border-radius: 10px; background: transparent; border: 1px solid transparent; gap: 12px;
+}
+html:not([data-layout="console"]) .home-page .country-row:hover { background: var(--raised); }
+html:not([data-layout="console"]) .home-page .country-row[aria-pressed="true"] {
+  background: rgba(59, 139, 255, .13); border-color: rgba(59, 139, 255, .32); color: var(--ink);
+}
+html:not([data-layout="console"]) .home-page .country-row .country-flag { font-size: 21px; width: 26px; text-align: center; }
+html:not([data-layout="console"]) .home-page .country-row .country-name { font-size: 14.5px; font-weight: 500; }
+html:not([data-layout="console"]) .home-page .country-row .country-code {
+  font-size: 11px; font-weight: 600; color: var(--muted); padding: 3px 8px; border-radius: 6px; background: rgba(148, 178, 224, .07); letter-spacing: .05em;
+}
+html:not([data-layout="console"]) .home-page .country-row[aria-pressed="true"] .country-code { color: #8FC2FF; background: rgba(59, 139, 255, .2); }
+html:not([data-layout="console"]) .home-page .country-empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
+
+html:not([data-layout="console"]) .home-page > .preview-activity { display: none; }
+
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) footer {
+  padding-block: 8px; font-size: 12px; background: var(--surface); min-height: 56px;
+}
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) footer button { min-height: 44px; font-size: 12px; }
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) footer #preview { background: var(--raised); border: 1px solid var(--line-strong); }
+
+@media (min-width: 900px) {
+  html:not([data-layout="console"]) .home-page {
+    display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: 24px; align-items: stretch;
+  }
+}
+@media (min-width: 651px) and (max-width: 899px) {
+  html:not([data-layout="console"]) .home-page { display: grid; grid-template-columns: 1fr; gap: 20px; }
+}
+@media (max-width: 650px) {
+  html:not([data-layout="console"]) body:has(#app[data-page="home"]) .rail { padding: 8px 12px; min-height: 56px; }
+  html:not([data-layout="console"]) body:has(#app[data-page="home"]) .topbar { padding: 6px 12px; min-height: 44px; }
+  html:not([data-layout="console"]) body:has(#app[data-page="home"]) main { padding: 14px 14px 20px; }
+  html:not([data-layout="console"]) .home-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; width: 100%; }
+  html:not([data-layout="console"]) .home-page > .connection-hero.home-hero-card { padding: 20px 16px; border-radius: 16px; }
+  html:not([data-layout="console"]) .home-page .connection-emblem,
+  html:not([data-layout="console"]) .overview-v3 .connection-emblem { width: 78px; height: 78px; margin-bottom: 12px; }
+  html:not([data-layout="console"]) .home-page .connection-emblem svg { width: 78px; height: 78px; }
+  html:not([data-layout="console"]) .home-page .hero-status-line h1,
+  html:not([data-layout="console"]) .polished-preview .home-page .hero-status-line h1 { font-size: 23px; }
+  html:not([data-layout="console"]) .home-page .lead { margin: 8px 0 14px; font-size: 13px; }
+  html:not([data-layout="console"]) .home-page .hero-actions button.home-connect-btn { min-height: 48px; width: 100%; }
+  html:not([data-layout="console"]) .home-page .overview-v3 .visual-status-strip,
+  html:not([data-layout="console"]) .overview-v3 .home-page .visual-status-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 0; margin-top: 18px; }
+  html:not([data-layout="console"]) .home-page .visual-status-strip > div:nth-child(2) { border-right: 0; }
+  html:not([data-layout="console"]) .home-page .mode-selector.home-profile-select { margin-top: 16px; max-width: none; }
+  html:not([data-layout="console"]) .home-page .country-panel { border-radius: 16px; }
+  html:not([data-layout="console"]) .home-page .country-current { padding: 16px; }
+  html:not([data-layout="console"]) .home-page .country-pane-head { padding: 12px 16px 4px; }
+  html:not([data-layout="console"]) .home-page .country-picker { padding: 10px 16px 16px; }
+  html:not([data-layout="console"]) .home-page .country-list { max-height: 17rem; }
+  html:not([data-layout="console"]) body:has(#app[data-page="home"]) footer { flex-wrap: wrap; padding: 8px 14px; }
+}
+
+html:not([data-layout="console"]) .home-page .country-panel { align-items: stretch; }
+html:not([data-layout="console"]) .home-page .country-current { width: 100%; }
+html:not([data-layout="console"]) .home-page .country-pane-head { width: 100%; }
+html:not([data-layout="console"]) .home-page .country-picker { width: 100%; align-items: stretch; }
+html:not([data-layout="console"]) .home-page .home-next-exit {
+  margin: 16px 0 0; font-size: 13px; color: var(--muted); text-align: center;
+}
+html:not([data-layout="console"]) .home-page .home-next-exit strong { color: var(--ink); font-weight: 550; }
+html:not([data-layout="console"]) .home-page .mode-selector.home-profile-select { margin-top: 14px; }
+html:not([data-layout="console"]) .home-page .connection-emblem { margin-bottom: 14px; }
+
+/* Round-2 council fixes: beat legacy :has() grid/alignment rules, equal-height
+   columns, compact Tauri hero so both cards fit above the footer. */
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .home-page:has(> .home-country-slot > .country-panel) {
+  align-items: stretch;
+  padding-top: 0;
+}
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) main:has(.home-page) { padding-bottom: 20px; }
+html:not([data-layout="console"]) .home-page .home-country-slot { align-items: stretch; align-self: stretch; }
+html:not([data-layout="console"]) .home-page .country-panel { height: 100%; }
+html:not([data-layout="console"]) .home-page > .connection-hero.home-hero-card {
+  padding: 24px 24px 22px;
+  display: flex; flex-direction: column; justify-content: center;
+}
+html:not([data-layout="console"]) .home-page .connection-emblem,
+html:not([data-layout="console"]) .overview-v3 .connection-emblem,
+html:not([data-layout="console"]) .home-page .connection-emblem svg { width: 88px; height: 88px; }
+html:not([data-layout="console"]) .home-page .connection-emblem { margin-bottom: 12px; }
+html:not([data-layout="console"]) .home-page .lead { margin: 8px 0 18px; }
+html:not([data-layout="console"]) .home-page .hero-mode-row {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 10px;
+}
+html:not([data-layout="console"]) .home-page .hero-mode-row .badge#live-vpn-mode { margin: 0; min-width: 54px; text-align: center; color: var(--ink); font-weight: 550; }
+html:not([data-layout="console"]) .home-page .hero-mode-row .vpn-mode-control { display: flex; align-items: center; gap: 10px; margin: 0; flex-wrap: wrap; justify-content: center; }
+html:not([data-layout="console"]) .home-page .hero-mode-row .vpn-mode-control button {
+  min-height: 44px; padding: 0 14px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line-strong); color: var(--ink); font-weight: 550;
+}
+html:not([data-layout="console"]) .home-page .hero-mode-row .vpn-mode-control button:disabled { color: var(--muted); opacity: .75; }
+html:not([data-layout="console"]) .home-page .hero-mode-row .vpn-mode-control small { font-size: 11.5px; color: var(--muted); max-width: 24ch; text-align: left; line-height: 1.3; }
+html:not([data-layout="console"]) .home-page .visual-status-strip { margin-top: 18px; padding: 12px 0; }
+html:not([data-layout="console"]) .home-page .visual-status-strip > div:last-child { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; align-content: start; }
+html:not([data-layout="console"]) .home-page .visual-status-strip button { width: 100%; margin-top: 2px; padding: 0 8px; font-size: 11.5px; border-radius: 8px; background: var(--raised); border: 1px solid var(--line-strong); color: var(--ink); }
+.sr-only-value { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+html:not([data-layout="console"]) .home-page .connection-status { margin: 10px 0 0; }
+html:not([data-layout="console"]) .home-page .home-more-details { margin-top: 12px; }
+
+@media (max-width: 650px) {
+  html:not([data-layout="console"]) .home-page > .connection-hero.home-hero-card { padding: 14px 14px 14px; }
+  html:not([data-layout="console"]) .home-page .connection-emblem,
+  html:not([data-layout="console"]) .overview-v3 .connection-emblem,
+  html:not([data-layout="console"]) .home-page .connection-emblem svg { width: 56px; height: 56px; }
+  html:not([data-layout="console"]) .home-page .connection-emblem { margin-bottom: 6px; }
+  html:not([data-layout="console"]) .home-page .hero-status-line h1,
+  html:not([data-layout="console"]) .polished-preview .home-page .hero-status-line h1 { font-size: 21px; }
+  html:not([data-layout="console"]) .home-page .lead { margin: 4px 0 10px; font-size: 12.5px; }
+  html:not([data-layout="console"]) .home-page .hero-actions button.home-connect-btn { min-height: 44px; }
+  html:not([data-layout="console"]) .home-page .home-next-exit { margin-top: 10px; font-size: 12px; }
+  html:not([data-layout="console"]) .home-page .mode-selector.home-profile-select { margin-top: 10px; }
+  html:not([data-layout="console"]) .home-page .mode-selector.home-profile-select > span:first-child { display: none; }
+  html:not([data-layout="console"]) .home-page .country-current { padding: 12px 14px; gap: 10px; }
+  html:not([data-layout="console"]) .home-page .country-current-flag { font-size: 26px; }
+  html:not([data-layout="console"]) .home-page .country-current-name { font-size: 18px; }
+  html:not([data-layout="console"]) .home-page .country-current-sub { font-size: 11.5px; margin-top: 2px; }
+  html:not([data-layout="console"]) .home-page .country-pane-head { padding: 10px 14px 2px; }
+  html:not([data-layout="console"]) .home-page .country-picker { padding: 8px 14px 14px; gap: 8px; }
+  html:not([data-layout="console"]) .home-page .country-search-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  html:not([data-layout="console"]) .home-page .country-search { min-height: 44px; }
+  html:not([data-layout="console"]) .home-page .country-row { min-height: 46px; }
+}
+
+/* Keep desktop Tauri hero compact so both cards end above the footer. */
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .home-page .hero-actions { padding-top: 0; }
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .home-page .visual-status-strip { margin-top: 14px; padding: 10px 0; }
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .home-page .visual-status-strip span { font-size: 11px; margin-bottom: 2px; }
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .home-page .visual-status-strip button { min-height: 36px; height: 36px; margin-top: 2px; }
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .home-page p.connection-status {
+  flex-direction: row; align-items: center; justify-content: center; flex-wrap: nowrap; gap: 8px;
+  margin: 8px 0 0; font-size: 11.5px; line-height: 1.35; text-align: center;
+}
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .home-page p.connection-status .text-link { flex: 0 0 auto; white-space: nowrap; }
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .home-page .mode-selector.home-profile-select { margin-top: 12px; }
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .home-page .mode-selector.home-profile-select > span:first-child { font-size: 11.5px; }
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .home-page .home-more-details { margin-top: 8px; padding-top: 4px; }
+html:not([data-layout="console"]) body:has(#app[data-page="home"]) .home-page .home-more-trigger { min-height: 36px; font-size: 12px; }
+@media (max-width: 650px) {
+  html:not([data-layout="console"]) body:has(#app[data-page="home"]) .home-page p.connection-status { flex-wrap: wrap; }
+}
