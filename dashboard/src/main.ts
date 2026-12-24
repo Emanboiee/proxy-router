@@ -1,7 +1,7 @@
 import {resizeNativeWindow} from './window-layout';
 import {installWebSelects, syncWebSelects} from './web-select';
 import {applyDashboardPalette, polishDashboard} from './dashboard-polish';
-import {connectionControls, countrySelect} from './server-controls';
+import {connectionControls, countryList} from './server-controls';
 import './tokens.css';
 import './style.css';
 import './console.css';
@@ -283,6 +283,7 @@ function homePage(): string {
       <div class="mode-selector" data-profile-picker><span id="home-profile-label">Mode</span><span class="select-wrap custom-select"><button type="button" role="combobox" class="select-trigger" id="home-profile" data-profile-trigger aria-labelledby="home-profile-label" aria-haspopup="listbox" aria-expanded="false" aria-controls="home-profile-options"><span class="select-value">${esc(profile.name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="home-profile-options" role="listbox" aria-labelledby="home-profile-label" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></span></div>
       <p class="connection-status" aria-label="Connection status"><span>${esc(compactStatus)}</span><a class="text-link" href="#profiles">Edit profile <span aria-hidden="true">↗</span></a></p>
     </div>
+    <div class="home-country-slot">${homeCountrySelector()}</div>
   </section>`;
 }
 
@@ -515,9 +516,33 @@ function consoleCountryHero(): string {
       <svg viewBox="0 0 156 156" aria-hidden="true"><circle class="track" cx="78" cy="78" r="74"/><circle class="arc" cx="78" cy="78" r="74"/></svg>
       <span class="node"><svg class="power-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg></span>
     </button>
-    <div class="hero-picker">
-      ${chosen ? countrySelect(chosen, busy) : '<p class="console-row-note">No WireGuard provider with installed exits is configured yet.</p>'}
-    </div>`;
+    ${chosen ? countryList(chosen, busy) : '<p class="console-row-note">No WireGuard provider with installed exits is configured yet.</p>'}`;
+}
+
+/**
+ * Default Home country selector: one dominant current-country subject beside
+ * an always-visible searchable list of installed exit countries.
+ */
+function homeCountrySelector(): string {
+  const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
+  if (selectable.length && !selectable.some(provider => provider.id === selectedServerProvider)) {
+    selectedServerProvider = selectable[0].id;
+  }
+  const chosen = selectable.find(provider => provider.id === selectedServerProvider) ?? selectable[0];
+  if (!chosen) return '';
+  const pin = chosen.preferredCountry ?? '';
+  const activeCountry = chosen.serverCountries?.[chosen.server] ?? '';
+  const shown = pin || activeCountry;
+  const flag = shown ? countryFlag(shown) : '🌐';
+  const name = shown ? countryName(shown) : 'Automatic';
+  return `<section class="country-panel" aria-label="Choose an exit country">
+    <div class="country-current">
+      <span class="country-current-flag" aria-hidden="true">${flag}</span>
+      <h2 class="country-current-name">${esc(name)}</h2>
+      <p class="country-current-sub">${esc(chosen.name)} · ${pin ? `pinned to ${esc(name)}` : 'any installed country'}</p>
+    </div>
+    ${countryList(chosen, busy)}
+  </section>`;
 }
 
 /** Desktop Home reports only values read from the engine configuration. */
@@ -573,6 +598,7 @@ function liveHomePage(): string {
         <details class="home-route-details"><summary>Current routing</summary>${configNote}<ul class="route-list" id="home-engine-routes">${routeRows || (hasCurrentConfig ? '<li class="muted">No routes configured.</li>' : '')}</ul></details>
       </details>
     </div>
+    ${homeCountrySelector()}
   </section>`;
 }
 
@@ -1239,6 +1265,13 @@ app.addEventListener('click', event => {
       await perform(() => action === 'connect' ? controller.connect() : action === 'disconnect' ? controller.disconnect() : controller.reconnect());
     })().catch(error => { busy = false; engineActionLabel = ''; render(); announce(String(error)); });
   }
+  else if (action === 'pick-country') {
+    const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
+    if (selectable.length && !selectable.some(provider => provider.id === selectedServerProvider)) {
+      selectedServerProvider = selectable[0].id;
+    }
+    void chooseCountry(target.dataset.country ?? '');
+  }
   else if (action === 'refresh') void refreshStatus();
   else if (action === 'new-profile') { profileReturnFocus = { action: 'new-profile' }; editingProfileId = 'new'; pendingProviderId = undefined; profileDraft = undefined; addingProviderFromProfile = false; render(); }
   else if (action === 'cancel-profile') { editingProfileId = undefined; pendingProviderId = undefined; profileDraft = undefined; addingProviderFromProfile = false; render(); }
@@ -1483,6 +1516,16 @@ app.addEventListener('input', event => {
     const rows = [...providerDialog.querySelectorAll<HTMLTableRowElement>('[data-pool-rows] tr')];
     rows.forEach(row => { row.hidden = !row.querySelector('th')!.textContent!.toLowerCase().includes(query); });
     providerDialog.querySelector<HTMLElement>('[data-pool-empty]')!.hidden = rows.some(row => !row.hidden);
+    return;
+  }
+  if (target.hasAttribute('data-country-search')) {
+    const query = target.value.trim().toLowerCase();
+    const picker = target.closest<HTMLElement>('[data-country-picker]');
+    if (picker) {
+      const rows = [...picker.querySelectorAll<HTMLLIElement>('[data-country-list] li')];
+      rows.forEach(row => { row.hidden = !(row.querySelector('.country-name')?.textContent ?? '').toLowerCase().includes(query) && !(row.querySelector('.country-code')?.textContent ?? '').toLowerCase().includes(query); });
+      picker.querySelector<HTMLElement>('[data-country-empty]')!.hidden = rows.some(row => !row.hidden);
+    }
     return;
   }
   if (target.hasAttribute('data-setting-number') && Number.isFinite(Number(target.value))) {

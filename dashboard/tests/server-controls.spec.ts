@@ -1,6 +1,5 @@
 import {test, expect} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import {selectWeb} from './select-web';
 
 test('Overview country selector pins a provider to Singapore and back to automatic', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
@@ -58,25 +57,37 @@ test('Overview country selector pins a provider to Singapore and back to automat
   await page.getByRole('link', {name: 'Overview', exact: true}).click();
 
   const hero = page.locator('.hero');
-  await expect(hero.locator('#preferred-country option')).toHaveCount(4);
-  expect(await hero.locator('#preferred-country option').allTextContents()).toEqual([
-    'Automatic',
-    '🇩🇪 Germany (DE)',
-    '🇸🇬 Singapore (SG)',
-    '🇺🇸 United States (US)',
+  const rows = hero.locator('button.country-row');
+  await expect(rows).toHaveCount(4);
+  expect(await rows.allTextContents()).toEqual([
+    '🌐AutomaticANY',
+    '🇩🇪GermanyDE',
+    '🇸🇬SingaporeSG',
+    '🇺🇸United StatesUS',
   ]);
   await expect(hero.getByRole('heading', {name: 'United States'})).toBeVisible();
-  await expect(page.locator('.topbar #preferred-country')).toHaveCount(0);
+  await expect(rows.nth(0)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.topbar .country-row')).toHaveCount(0);
   await expect(page.locator('.status-page')).toHaveCount(0);
 
-  await selectWeb(hero.locator('#preferred-country'), 'SG');
+  await hero.locator('#country-search').fill('sing');
+  await expect(rows.nth(1)).toBeHidden();
+  await expect(rows.nth(2)).toBeVisible();
+  await expect(rows.nth(3)).toBeHidden();
+  await hero.locator('#country-search').fill('zzz');
+  await expect(hero.locator('[data-country-empty]')).toBeVisible();
+  await hero.locator('#country-search').fill('');
+
+  await rows.nth(2).click();
   await expect(page.locator('#announcement')).toHaveText('Country set to Singapore');
   await expect(hero.getByRole('heading', {name: 'Singapore'})).toBeVisible();
+  await expect(rows.nth(2)).toHaveAttribute('aria-pressed', 'true');
   const calls = await page.evaluate(() => (window as any).__countryCalls as Array<{command: string; args: unknown}>);
   expect(calls).toContainEqual({command: 'set_provider_country', args: {providerId: 'proton', country: 'SG'}});
 
-  await selectWeb(hero.locator('#preferred-country'), '');
+  await rows.nth(0).click();
   await expect(page.locator('#announcement')).toHaveText('Country set to automatic · any country');
+  await expect(rows.nth(0)).toHaveAttribute('aria-pressed', 'true');
   const after = await page.evaluate(() => (window as any).__countryCalls as Array<{command: string; args: unknown}>);
   expect(after).toContainEqual({command: 'set_provider_country', args: {providerId: 'proton', country: null}});
 

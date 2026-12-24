@@ -1,25 +1,53 @@
 import {test, expect} from '@playwright/test';
-import {selectWeb} from './select-web';
 
-test('browser preview opens the Console country picker and selects a country locally', async ({page}) => {
+test('browser preview opens a visible searchable country list on the default Home', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.goto('/');
+  const panel = page.locator('.country-panel');
+  await expect(panel).toBeVisible();
+  const rows = panel.locator('button.country-row');
+  await expect(rows).toHaveCount(4);
+  expect(await rows.allTextContents()).toEqual([
+    '🌐AutomaticANY',
+    '🇳🇱NetherlandsNL',
+    '🇸🇬SingaporeSG',
+    '🇺🇸United StatesUS',
+  ]);
+  await expect(panel.locator('.country-current-name')).toHaveText('United States');
+  await expect(rows.nth(0)).toHaveAttribute('aria-pressed', 'true');
+
+  await panel.locator('#country-search').fill('sing');
+  await expect(rows.nth(1)).toBeHidden();
+  await expect(rows.nth(2)).toBeVisible();
+  await expect(rows.nth(3)).toBeHidden();
+  await panel.locator('#country-search').fill('zzz');
+  await expect(panel.locator('[data-country-empty]')).toBeVisible();
+  await panel.locator('#country-search').fill('');
+
+  await rows.nth(2).click();
+  await expect(page.locator('#announcement')).toHaveText('Country set to Singapore');
+  await expect(panel.locator('.country-current-name')).toHaveText('Singapore');
+  await expect(rows.nth(2)).toHaveAttribute('aria-pressed', 'true');
+
+  await rows.nth(0).click();
+  await expect(page.locator('#announcement')).toHaveText('Country set to automatic · any country');
+  await expect(panel.locator('.country-current-name')).toHaveText('United States');
+  await expect(rows.nth(0)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('browser preview Console Overview shows the same country list', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   await page.goto('/?layout=console');
   await expect(page.locator('html')).toHaveAttribute('data-layout', 'console');
   const hero = page.locator('.hero');
-  await expect(hero.locator('#preferred-country option')).toHaveCount(4);
-  expect(await hero.locator('#preferred-country option').allTextContents()).toEqual([
-    'Automatic',
-    '🇳🇱 Netherlands (NL)',
-    '🇸🇬 Singapore (SG)',
-    '🇺🇸 United States (US)',
-  ]);
+  await expect(hero.locator('button.country-row')).toHaveCount(4);
   await expect(hero.getByRole('heading', {name: 'United States'})).toBeVisible();
 
-  await selectWeb(hero.locator('#preferred-country'), 'SG');
+  await hero.locator('button.country-row[data-country="SG"]').click();
   await expect(page.locator('#announcement')).toHaveText('Country set to Singapore');
   await expect(hero.getByRole('heading', {name: 'Singapore'})).toBeVisible();
 
-  await selectWeb(hero.locator('#preferred-country'), '');
+  await hero.locator('button.country-row[data-country=""]').click();
   await expect(page.locator('#announcement')).toHaveText('Country set to automatic · any country');
   await expect(hero.getByRole('heading', {name: 'United States'})).toBeVisible();
 });

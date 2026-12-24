@@ -16,16 +16,20 @@ function countryFlag(code: string): string {
     : '';
 }
 
-export function countrySelect(provider: Provider, busy: boolean): string {
+export function countryList(provider: Provider, busy: boolean): string {
   const current = provider.preferredCountry ?? '';
   const countries = Array.from(new Set(Object.values(provider.serverCountries ?? {})))
     .sort((a, b) => countryName(a).localeCompare(countryName(b)));
-  const options = [
-    `<option value="">Automatic</option>`,
-    ...countries.map(code => `<option value="${esc(code)}" ${code === current ? 'selected' : ''}>${countryFlag(code)} ${esc(countryName(code))} (${esc(code)})</option>`),
+  const rows = [
+    `<li><button type="button" class="country-row" data-action="pick-country" data-country="" aria-pressed="${current === ''}" ${busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">🌐</span><span class="country-name">Automatic</span><span class="country-code">ANY</span></button></li>`,
+    ...countries.map(code => `<li><button type="button" class="country-row" data-action="pick-country" data-country="${esc(code)}" aria-pressed="${code === current}" ${busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">${countryFlag(code)}</span><span class="country-name">${esc(countryName(code))}</span><span class="country-code">${esc(code)}</span></button></li>`),
   ].join('');
-  return `<label for="preferred-country">Country</label>
-    <div class="server-preference-row"><select id="preferred-country" ${busy ? 'disabled' : ''}>${options}</select></div>`;
+  return `<div class="country-picker" data-country-picker>
+    <label class="country-search-label" for="country-search">Search locations</label>
+    <input id="country-search" class="country-search" type="search" data-country-search placeholder="Search countries" autocomplete="off" ${busy ? 'disabled' : ''}>
+    <ul class="country-list" data-country-list>${rows}</ul>
+    <p class="country-empty" data-country-empty hidden>No matching countries.</p>
+  </div>`;
 }
 
 export function connectionControls(providers: Provider[], selected: string, busy: boolean, connected: boolean): string {
