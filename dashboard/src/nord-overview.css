@@ -13,24 +13,22 @@
 /* Right side: compact map + compact throughput on top, sites/activity below.
    The board stretches the selector to this column's height so there is no
    dead black space under a shorter column. */
+/* Right side: a large NordVPN-proportioned map above a compact throughput
+   card. The selector stretches to this column's height, so both columns end
+   together with no empty column gap. */
 :root[data-layout="console"] .right-col {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: 16px;
-  align-content: start;
   min-width: 0;
 }
 
-:root[data-layout="console"] .right-col > .nord-map-card { grid-column: 1; align-self: start; }
-:root[data-layout="console"] .right-col > .nord-throughput { grid-column: 2; align-self: start; }
-
 :root[data-layout="console"] .nord-lower {
-  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   align-items: start;
   gap: 16px;
-  margin-top: 0;
+  margin-top: 16px;
 }
 
 :root[data-layout="console"] .hero.nord-hero {
@@ -350,7 +348,7 @@
 
 :root[data-layout="console"] .nord-map-wrap {
   position: relative;
-  aspect-ratio: 360 / 141;
+  aspect-ratio: 360 / 225.6;
   width: 100%;
   overflow: hidden;
   border-radius: 12px;
@@ -481,14 +479,12 @@
 }
 
 @media (max-width: 900px) {
-  :root[data-layout="console"] .right-col { grid-template-columns: minmax(0, 1fr); }
-  :root[data-layout="console"] .right-col > .nord-map-card,
-  :root[data-layout="console"] .right-col > .nord-throughput { grid-column: 1; }
   :root[data-layout="console"] .nord-lower { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 650px) {
-  :root[data-layout="console"] .hero.nord-hero { padding: 14px; gap: 10px; border-radius: 12px; }
+  :root[data-layout="console"] .hero.nord-hero { padding: 12px; gap: 8px; border-radius: 12px; }
+  :root[data-layout="console"] .nord-provider-line { font-size: .7rem; }
   :root[data-layout="console"] .nord-flag-lg { width: 44px; height: 44px; }
   :root[data-layout="console"] .nord-flag-lg .ui-icon { width: 22px; height: 22px; }
   :root[data-layout="console"] .nord-refresh-btn { width: 38px; height: 38px; }
@@ -499,8 +495,8 @@
   :root[data-layout="console"] .nord-quick-chip .flag-img { width: 24px; height: 24px; }
   :root[data-layout="console"] .nord-quick-chip .ui-icon { width: 17px; height: 17px; }
   :root[data-layout="console"] .nord-search { min-height: 38px; font-size: .82rem; }
-  :root[data-layout="console"] .nord-country-list { max-height: 16rem; }
-  :root[data-layout="console"] .nord-row { min-height: 38px; padding: 4px 8px; font-size: .82rem; gap: 10px; }
+  :root[data-layout="console"] .nord-country-list { max-height: 12rem; }
+  :root[data-layout="console"] .nord-row { min-height: 36px; padding: 4px 8px; font-size: .82rem; gap: 10px; }
   :root[data-layout="console"] .nord-row .country-flag { width: 24px; height: 24px; }
   :root[data-layout="console"] .nord-row .country-flag .flag-img { width: 24px; height: 24px; }
   :root[data-layout="console"] .nord-map-card { padding: 10px 12px; }
@@ -511,6 +507,5 @@
      the first viewport (and its hover tooltip stays reachable). */
   :root[data-layout="console"] .right-col > .nord-throughput { order: 1; }
   :root[data-layout="console"] .right-col > .nord-map-card { order: 2; }
-  :root[data-layout="console"] .right-col > .nord-lower { order: 3; }
   :root[data-layout="console"] .nord-throughput .spark { height: 130px; }
 }

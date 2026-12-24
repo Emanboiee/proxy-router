@@ -368,16 +368,16 @@ function consoleHomePage(): string {
             <div class="spark-tip" hidden aria-live="polite"><span class="spark-tip-time"></span><strong class="spark-tip-value"></strong><span class="tput-detail">peak ${max} Mb/s · avg ${avg} Mb/s · latest ${latest} Mb/s · min ${min} Mb/s · ${points.length} pts · sample</span></div>
           </div>
         </div>
-        <div class="grid g-2 nord-lower">
-          <section class="card"><div class="card-h"><h2>Top routed sites</h2><a class="btn sm" href="#profiles">Manage →</a></div>
-            <ul class="list">${siteRowsMarkup}</ul>
-            <div class="console-foot"><span>${live ? 'ENGINE ROUTES · FROM ROUTER.JSON' : 'LOCAL PROFILE · SELECTIVE ROUTING'}</span></div></section>
-          <section class="card activity"><div class="card-h"><h2>Activity</h2></div>
-            <ul class="event-log">${eventRows}</ul>
-            <div class="console-foot"><span>DASHBOARD LOG · NEWEST FIRST</span></div>
-          </section>
-        </div>
       </div>
+    </div>
+    <div class="grid g-2 nord-lower">
+      <section class="card"><div class="card-h"><h2>Top routed sites</h2><a class="btn sm" href="#profiles">Manage →</a></div>
+        <ul class="list">${siteRowsMarkup}</ul>
+        <div class="console-foot"><span>${live ? 'ENGINE ROUTES · FROM ROUTER.JSON' : 'LOCAL PROFILE · SELECTIVE ROUTING'}</span></div></section>
+      <section class="card activity"><div class="card-h"><h2>Activity</h2></div>
+        <ul class="event-log">${eventRows}</ul>
+        <div class="console-foot"><span>DASHBOARD LOG · NEWEST FIRST</span></div>
+      </section>
     </div>
   </section>`;
 }
@@ -546,8 +546,36 @@ function consoleCountryHero(): string {
 }
 
 /** World map of installed exits, NordVPN-style: countries with exits tinted, count bubbles on top. */
+/** Split polygons that cross the antimeridian (Russia, Fiji) into separate
+ *  subpaths so they do not draw a horizontal streak across the world map. */
+function splitAntimeridian(d: string): string {
+  const tokens = d.match(/[MLZ]|-?\d+(?:\.\d+)?/g) ?? [];
+  let out = '';
+  let lastX: number | null = null;
+  let i = 0;
+  while (i < tokens.length) {
+    const cmd = tokens[i++];
+    if (cmd === 'Z') { out += 'Z'; lastX = null; continue; }
+    if (cmd === 'M' || cmd === 'L') {
+      const x = Number(tokens[i++]);
+      const y = Number(tokens[i++]);
+      const jump = cmd === 'L' && lastX !== null && Math.abs(x - lastX) > 180;
+      out += `${jump || cmd === 'M' ? 'M' : 'L'}${x} ${y}`;
+      lastX = x;
+    }
+  }
+  return out;
+}
+const MAP_PATHS: Record<string, string> = Object.fromEntries(
+  Object.entries(WORLD_PATHS).map(([code, d]) => [code, splitAntimeridian(d)]),
+);
+
 /** Nearby pins within this many viewBox units group into one cluster bubble. */
 const MAP_CLUSTER_DISTANCE = 15;
+/** Vertical stretch for the equirectangular paths: 360x141 becomes ~360x226,
+ *  giving the map NordVPN-like proportions without moving pin percentages. */
+const MAP_Y_SCALE = 1.6;
+const MAP_VIEW_HEIGHT = 141 * MAP_Y_SCALE;
 
 interface MapPin { codes: string[]; count: number; x: number; y: number; }
 
@@ -577,7 +605,7 @@ function consoleWorldMap(): string {
   const byCode = new Map(inventory.map(item => [item.code, item]));
   const exitCoords = new Map((exitMap?.countries ?? []).map(item => [item.code, [item.lon, item.lat] as [number, number]]));
   const selectedCode = snapshot.providers.find(p => p.capabilities?.countrySelection)?.preferredCountry ?? '';
-  const paths = Object.entries(WORLD_PATHS).map(([code, d]) => {
+  const paths = Object.entries(MAP_PATHS).map(([code, d]) => {
     const item = byCode.get(code);
     const classes = ['world-country', item ? 'has-exits' : '', code === selectedCode ? 'is-pinned' : ''].filter(Boolean).join(' ');
     const title = item ? `<title>${esc(countryName(code))} · ${item.count} installed config${item.count === 1 ? '' : 's'}</title>` : '';
@@ -590,8 +618,8 @@ function consoleWorldMap(): string {
     let y: number | null = null;
     const coords = exitCoords.get(item.code);
     if (coords) { x = coords[0] + 180; y = 83 - coords[1]; }
-    else if (WORLD_PATHS[item.code]) {
-      const nums = (WORLD_PATHS[item.code].match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+    else if (MAP_PATHS[item.code]) {
+      const nums = (MAP_PATHS[item.code].match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
       let sx = 0, sy = 0, n = 0;
       for (let i = 0; i + 1 < nums.length; i += 2) { sx += nums[i]; sy += nums[i + 1]; n++; }
       if (n) { x = sx / n; y = sy / n; }
@@ -629,8 +657,8 @@ function consoleWorldMap(): string {
   return `<section class="card nord-map-card" aria-label="World map">
     <div class="card-h"><h2>World map</h2><span class="nord-map-summary">${esc(summary)}</span></div>
     <div class="nord-map-wrap">
-      <svg class="world-map" viewBox="${WORLD_VIEWBOX}" aria-hidden="true" focusable="false" preserveAspectRatio="xMidYMid meet">
-        <g class="world-land">${paths}</g>
+      <svg class="world-map" viewBox="0 0 360 ${MAP_VIEW_HEIGHT.toFixed(1)}" aria-hidden="true" focusable="false" preserveAspectRatio="xMidYMid meet">
+        <g class="world-land" transform="scale(1 ${MAP_Y_SCALE})">${paths}</g>
       </svg>
       <div class="map-pins" role="group" aria-label="Installed exit locations">${pins}</div>
       ${clusterMenu}

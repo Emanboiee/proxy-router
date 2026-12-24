@@ -50,6 +50,25 @@ test('world map clusters nearby countries and pins a country from the cluster me
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('data-layout', 'console');
 
+  // No country polygon may jump across the antimeridian (that drew a streak
+  // across the whole map for Russia/Fiji).
+  const streaks = await page.evaluate(() => {
+    let count = 0;
+    for (const el of document.querySelectorAll('.world-country')) {
+      const tokens = (el.getAttribute('d') ?? '').match(/[MLZ]|-?\d+(?:\.\d+)?/g) ?? [];
+      let i = 0; let lastX: number | null = null;
+      while (i < tokens.length) {
+        const cmd = tokens[i++];
+        if (cmd === 'Z') { lastX = null; continue; }
+        const x = Number(tokens[i++]); i++;
+        if (cmd === 'L' && lastX !== null && Math.abs(x - lastX) > 180) count++;
+        lastX = x;
+      }
+    }
+    return count;
+  });
+  expect(streaks).toBe(0);
+
   // Norway, Netherlands, Switzerland and Poland collapse into one cluster
   // bubble; Romania and the US stay as separate single-country pins.
   const pins = page.locator('.map-pin');
