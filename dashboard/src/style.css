@@ -55,7 +55,15 @@ nav a.current { background: var(--raised); color: var(--ink); box-shadow: inset 
 .rail-status { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; color: var(--muted); font-size: var(--text-sm); }
 .workspace { min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: var(--space-3) clamp(var(--space-3), 4vw, var(--space-6)); color: var(--muted); border-bottom: var(--border); }
-.topbar-actions { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
+.topbar-actions { display: flex; align-items: center; gap: var(--space-4); min-width: 0; margin-left: auto; }
+.topbar-countries { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex-wrap: wrap; }
+.country-bar-label { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.country-chips { display: flex; align-items: center; gap: var(--s1); flex-wrap: wrap; }
+.country-chip { padding: .25rem .6rem; border: var(--border); border-radius: 999px; background: var(--raised); color: var(--muted); font-size: var(--text-sm); line-height: 1.4; cursor: pointer; transition: background var(--duration) var(--ease), color var(--duration) var(--ease), border-color var(--duration) var(--ease); }
+.country-chip:hover { background: var(--raised-2); color: var(--ink); }
+.country-chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.country-chip:disabled { opacity: .6; cursor: wait; }
+.country-bar-current { font-size: var(--text-xs); color: var(--muted); }
 .badge { color: var(--accent); font-size: var(--text-sm); }
 #toast { color: var(--success); font-size: var(--text-sm); min-height: 1.2em; }
 main { flex: 1; min-height: 0; overflow: auto; padding: var(--space-5) clamp(var(--space-3), 4vw, var(--space-6)); }

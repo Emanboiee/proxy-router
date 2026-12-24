@@ -66,7 +66,7 @@ const accents: { id: Accent; name: string; colour: string }[] = [
   { id: 'moss', name: 'Moss', colour: '#a8ddb0' }, { id: 'iris', name: 'Iris', colour: '#c9b7ff' },
 ];
 
-app.innerHTML = `<aside class="rail"><header><img class="rail-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="32" height="32" decoding="async"><strong>proxy router</strong><button id="menu" aria-expanded="false" aria-controls="nav">Menu</button></header><nav id="nav" aria-label="Primary">${pages.map(item => `<a href="#${item.toLowerCase()}">${item}</a>`).join('')}</nav><div class="rail-status"><span class="status-dot" aria-hidden="true"></span><span id="rail-status">Local controller</span></div></aside><div class="workspace"><div class="topbar" role="banner"><span id="page-label">Home</span><span class="topbar-actions"><span class="badge" id="prototype-badge">Local prototype</span><span id="toast" role="status" aria-live="polite"></span></span></div><main id="main" tabindex="-1"></main><footer><span>Local data · router changes stay behind the controller</span><button id="preview" type="button">Preview states</button></footer></div><dialog id="preview-dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title">Preview a connection state</h2><p>These examples review the interface. They do not change your network or VPN.</p><label for="scenario">Connection state</label><select id="scenario">${states.map(item => `<option value="${item}">${copy[item][0]}</option>`).join('')}</select><div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button value="apply" class="primary">Show preview</button></div></form></dialog><dialog id="import-dialog" aria-labelledby="import-title"><form id="import-form" method="dialog"><h2 id="import-title">Import a profile</h2><p>Paste a proxy-router profile export. It is saved locally on this computer.</p><label for="profile-json">Profile JSON</label><textarea id="profile-json" rows="8" required placeholder="Profile export JSON"></textarea><div class="dialog-actions"><button value="cancel">Cancel</button><button value="import" class="primary">Import profile</button></div></form></dialog><dialog id="profile-dialog" aria-labelledby="profile-dialog-title"></dialog><dialog id="provider-dialog" aria-labelledby="provider-dialog-title"></dialog>`;
+app.innerHTML = `<aside class="rail"><header><img class="rail-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="32" height="32" decoding="async"><strong>proxy router</strong><button id="menu" aria-expanded="false" aria-controls="nav">Menu</button></header><nav id="nav" aria-label="Primary">${pages.map(item => `<a href="#${item.toLowerCase()}">${item}</a>`).join('')}</nav><div class="rail-status"><span class="status-dot" aria-hidden="true"></span><span id="rail-status">Local controller</span></div></aside><div class="workspace"><div class="topbar" role="banner"><span id="page-label">Home</span><div class="topbar-countries" id="topbar-countries"></div><span class="topbar-actions"><span class="badge" id="prototype-badge">Local prototype</span><span id="toast" role="status" aria-live="polite"></span></span></div><main id="main" tabindex="-1"></main><footer><span>Local data · router changes stay behind the controller</span><button id="preview" type="button">Preview states</button></footer></div><dialog id="preview-dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title">Preview a connection state</h2><p>These examples review the interface. They do not change your network or VPN.</p><label for="scenario">Connection state</label><select id="scenario">${states.map(item => `<option value="${item}">${copy[item][0]}</option>`).join('')}</select><div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button value="apply" class="primary">Show preview</button></div></form></dialog><dialog id="import-dialog" aria-labelledby="import-title"><form id="import-form" method="dialog"><h2 id="import-title">Import a profile</h2><p>Paste a proxy-router profile export. It is saved locally on this computer.</p><label for="profile-json">Profile JSON</label><textarea id="profile-json" rows="8" required placeholder="Profile export JSON"></textarea><div class="dialog-actions"><button value="cancel">Cancel</button><button value="import" class="primary">Import profile</button></div></form></dialog><dialog id="profile-dialog" aria-labelledby="profile-dialog-title"></dialog><dialog id="provider-dialog" aria-labelledby="provider-dialog-title"></dialog>`;
 const main = document.querySelector<HTMLElement>('#main')!;
 const previewDialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!;
 const importDialog = document.querySelector<HTMLDialogElement>('#import-dialog')!;
@@ -285,12 +285,12 @@ function homeConnectionControls(): string {
  if(!providers.some(p=>p.id===selectedServerProvider)) selectedServerProvider=providers.find(p=>p.capabilities?.serverSelection)?.id??providers[0]?.id??'';
  return connectionControls(providers,selectedServerProvider,busy,livePayload?.up===true);
 }
-async function chooseCountry(country: string): Promise<void> {
-  if (busy) return;
+async function chooseCountry(country: string, providerId = snapshot.providers.find(item => item.id === selectedServerProvider && item.capabilities?.countrySelection)?.id ?? snapshot.providers.find(item => item.capabilities?.countrySelection)?.id ?? ''): Promise<void> {
+  if (busy || !providerId) return;
   busy = true;
   render();
   try {
-    installDashboardState(await setProviderCountry(selectedServerProvider, country || null));
+    installDashboardState(await setProviderCountry(providerId, country || null));
     await refreshStatus({ silent: true });
     announce(country ? `Country set to ${countryName(country)}` : 'Country set to automatic · any country');
   } catch (error) {
@@ -304,6 +304,31 @@ async function chooseCountry(country: string): Promise<void> {
 function countryName(code: string): string {
   try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; }
   catch { return code; }
+}
+
+function countryFlag(code: string): string {
+  return /^[A-Z]{2}$/.test(code)
+    ? String.fromCodePoint(...[...code].map(character => 0x1F1E6 + character.charCodeAt(0) - 65))
+    : '';
+}
+
+let renderedCountryBar = '';
+function countryBar(): void {
+  const container = document.querySelector<HTMLElement>('#topbar-countries')!;
+  const providers = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
+  let markup = '';
+  if (providers.length) {
+    const countries = [...new Set(providers.flatMap(provider => Object.values(provider.serverCountries ?? {})))]
+      .sort((a, b) => countryName(a).localeCompare(countryName(b)));
+    const pinned = providers.find(provider => provider.id === selectedServerProvider) ?? providers[0];
+    const pin = pinned?.preferredCountry ?? '';
+    const label = pin ? countryName(pin) : 'any country';
+    markup = `<span class="country-bar-label">Country</span><div class="country-chips" role="group" aria-label="Country">
+      <button type="button" class="country-chip${pin ? '' : ' active'}" data-action="pick-country" data-country="" aria-pressed="${!pin}" ${busy ? 'disabled' : ''} title="Automatic · any country">Automatic</button>
+      ${countries.map(code => `<button type="button" class="country-chip${pin === code ? ' active' : ''}" data-action="pick-country" data-country="${esc(code)}" aria-pressed="${pin === code}" ${busy ? 'disabled' : ''} title="${esc(countryName(code))} (${esc(code)})"><span aria-hidden="true">${countryFlag(code)}</span> ${esc(code)}</button>`).join('')}
+    </div><span class="country-bar-current">${esc(label)}</span>`;
+  }
+  if (markup !== renderedCountryBar) { container.innerHTML = markup; renderedCountryBar = markup; }
 }
 
 /** Desktop Home reports only values read from the engine configuration. */
@@ -654,6 +679,7 @@ function render(options?: { background?: boolean }): void {
   if (!isTauri() && lastTrayState !== previewState) { lastTrayState = previewState; setTrayStatus(previewState); }
   document.querySelector('#page-label')!.textContent = page; document.title = `${page} — Proxy router`;
   document.querySelector('#rail-status')!.textContent = busy ? 'Saving…' : previewState === 'failed' ? 'Controller unavailable' : `${previewState[0].toUpperCase()}${previewState.slice(1)}`;
+  countryBar();
   const nav = document.querySelector<HTMLElement>('#nav')!;
   nav.querySelectorAll<HTMLAnchorElement>('a').forEach(link => {
     const current = link.hash === `#${page.toLowerCase()}`;
@@ -992,6 +1018,7 @@ app.addEventListener('click', event => {
     })().catch(error => { busy = false; engineActionLabel = ''; render(); announce(String(error)); });
   }
   else if (action === 'refresh') void refreshStatus();
+  else if (action === 'pick-country') void chooseCountry(target.dataset.country ?? '');
   else if (action === 'new-profile') { profileReturnFocus = { action: 'new-profile' }; editingProfileId = 'new'; pendingProviderId = undefined; profileDraft = undefined; addingProviderFromProfile = false; render(); }
   else if (action === 'cancel-profile') { editingProfileId = undefined; pendingProviderId = undefined; profileDraft = undefined; addingProviderFromProfile = false; render(); }
   else if (action === 'new-provider') { providerReturnFocusContext = 'providers'; editingProviderId = undefined; selectedProviderPath = undefined; addingProvider = true; render(); }
