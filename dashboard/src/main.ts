@@ -2,6 +2,7 @@ import {resizeNativeWindow} from './window-layout';
 import {installWebSelects, syncWebSelects} from './web-select';
 import {applyDashboardPalette, polishDashboard} from './dashboard-polish';
 import {connectionControls, countryInventory, countryList, nordLocationsList} from './server-controls';
+import {flagImage, globeIcon} from './icons';
 import {WORLD_PATHS, WORLD_VIEWBOX} from './world-paths';
 import './tokens.css';
 import './style.css';
@@ -54,6 +55,8 @@ let livePayload: Record<string, unknown> | null = null;
 let routingState: RoutingState | null = null;
 let selectedServerProvider='';
 let renderedPageMarkup = '';
+/** Focus to restore after a re-render (e.g. the country row that was just clicked). */
+let pickerFocusSelector = '';
 let exitMap: ExitMap | null = null;
 let exitMapError: string | null = null;
 /** Dev-server bridge flag: browser preview reading the real proxy-router runtime. */
@@ -454,12 +457,6 @@ function connectionProviders(): Provider[] {
  if(!providers.some(p=>p.id===selectedServerProvider)) selectedServerProvider=providers.find(p=>p.capabilities?.countrySelection)?.id??providers[0]?.id??'';
  return providers;
 }
-function countryFlag(code: string): string {
-  return /^[A-Z]{2}$/.test(code)
-    ? String.fromCodePoint(...[...code].map(character => 0x1F1E6 + character.charCodeAt(0) - 65))
-    : '';
-}
-
 async function refreshExitMap(): Promise<void> {
   if (!isTauri() && !livePreview) return;
   try {
@@ -518,7 +515,7 @@ function consoleCountryHero(): string {
   const connected = previewState === 'connected';
   const action = connected ? 'disconnect' : 'connect';
   const actionLabel = connected ? 'Disconnect' : 'Connect';
-  const flag = shownCountry ? countryFlag(shownCountry) : '🌐';
+  const flag = shownCountry ? flagImage(shownCountry) : globeIcon();
   const name = shownCountry ? countryName(shownCountry) : 'Automatic';
   const inventory = countryInventory({providers: snapshot.providers, exitMap});
   const totalCountries = inventory.length;
@@ -616,7 +613,7 @@ function homeCountrySelector(): string {
   const pin = chosen.preferredCountry ?? '';
   const activeCountry = chosen.serverCountries?.[chosen.server] ?? '';
   const shown = pin || activeCountry;
-  const flag = shown ? countryFlag(shown) : '🌐';
+  const flag = shown ? flagImage(shown) : globeIcon();
   const name = shown ? countryName(shown) : 'Automatic';
   const summary = pin ? `Pinned to ${name}` : previewState === 'connected' ? `Active exit: ${name}` : 'Automatic · any installed country';
   const providerPicker = selectable.length > 1
@@ -1028,11 +1025,28 @@ function render(options?: { background?: boolean }): void {
       const openDetails = Array.from(main.querySelectorAll('details')).map(item => item.open);
       const homeMoreOpen = main.querySelector<HTMLDetailsElement>('.home-more-details')?.open ?? false;
       const homeRoutesOpen = main.querySelector<HTMLDetailsElement>('.home-route-details')?.open ?? false;
+      const countryListScroll = main.querySelector<HTMLElement>('.nord-country-list, .country-list')?.scrollTop ?? 0;
+      const searchValue = main.querySelector<HTMLInputElement>('[data-country-search]')?.value ?? '';
+      const activeInside = document.activeElement instanceof HTMLElement && main.contains(document.activeElement)
+        ? document.activeElement : null;
+      if (activeInside?.id) pickerFocusSelector = `#${CSS.escape(activeInside.id)}`;
+      else if (activeInside?.dataset.action) {
+        pickerFocusSelector = `[data-action="${CSS.escape(activeInside.dataset.action)}"]`
+          + (activeInside.dataset.country !== undefined ? `[data-country="${CSS.escape(activeInside.dataset.country)}"]` : '');
+      }
       const prevArcStroke = snapshot.theme.layout === 'console'
         ? (main.querySelector('.power .arc') ? getComputedStyle(main.querySelector('.power .arc')!).stroke : null)
         : null;
       main.innerHTML = markup;
       renderedPageMarkup = markup;
+      // Keep the country list scroll, search text, page scroll and picker
+      // focus stable across re-renders so picking a location does not bounce.
+      const nextList = main.querySelector<HTMLElement>('.nord-country-list, .country-list');
+      if (nextList && countryListScroll) nextList.scrollTop = countryListScroll;
+      const nextSearch = main.querySelector<HTMLInputElement>('[data-country-search]');
+      if (nextSearch && searchValue) { nextSearch.value = searchValue; applyCountryFilter(nextSearch); }
+      main.scrollTop = scrollTop;
+      main.scrollLeft = scrollLeft;
       // render() replaces #main wholesale, so CSS transitions on the power ring
       // never interpolate. Replay the stroke change on the fresh node via WAAPI.
       if (prevArcStroke && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -1046,11 +1060,11 @@ function render(options?: { background?: boolean }): void {
       if (homeMore) homeMore.open = homeMoreOpen;
       const homeRoutes = main.querySelector<HTMLDetailsElement>('.home-route-details');
       if (homeRoutes) homeRoutes.open = homeRoutesOpen;
-      if (headingFocused) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+      const focusTarget = pickerFocusSelector ? main.querySelector<HTMLElement>(pickerFocusSelector) : null;
+      if (focusTarget && !focusTarget.matches(':disabled')) focusTarget.focus({ preventScroll: true });
+      else if (headingFocused) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
       if (options?.background) {
         main.querySelectorAll('details').forEach((item, index) => { item.open = openDetails[index] ?? false; });
-        main.scrollTop = scrollTop;
-        main.scrollLeft = scrollLeft;
       }
     }
   }
@@ -1152,7 +1166,7 @@ async function refreshEngineData(): Promise<void> {
   await refreshEngineConfig();
   try { routingState = await getRouting(); } catch { /* keep the last good read */ }
 }
-function navigate(focus: boolean): void { const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Home' && (isTauri() || livePreview)) void refreshExitMap(); }
+function navigate(focus: boolean): void { pickerFocusSelector = ''; const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Home' && (isTauri() || livePreview)) void refreshExitMap(); }
 function formInput(form: HTMLFormElement, name: string): string { return (new FormData(form).get(name) as string | null ?? '').trim(); }
 function readProfileDraft(form: HTMLFormElement): Omit<Profile, 'id' | 'updatedAt'> {
   if (form.hasAttribute('data-route-rules')) {
@@ -1627,6 +1641,21 @@ app.addEventListener('change', event => {
   else if (target.hasAttribute('data-theme-density')) void perform(() => controller.updateTheme({ density: target.value as Density }));
   else if (target.hasAttribute('data-theme-contrast')) void perform(() => controller.updateTheme({ contrast: target.value as 'standard' | 'high' }));
 });
+
+/** Filter the visible country rows by country name, code or server name. */
+function applyCountryFilter(input: HTMLInputElement): void {
+  const query = input.value.trim().toLowerCase();
+  const picker = input.closest<HTMLElement>('[data-country-picker]');
+  if (!picker) return;
+  const rows = [...picker.querySelectorAll<HTMLLIElement>('[data-country-list] li')];
+  rows.forEach(row => {
+    const haystack = `${row.getAttribute('data-search') ?? ''} ${row.querySelector('.country-name')?.textContent ?? ''} ${row.querySelector('.country-code')?.textContent ?? ''}`.toLowerCase();
+    row.hidden = !haystack.includes(query);
+  });
+  const empty = picker.querySelector<HTMLElement>('[data-country-empty]');
+  if (empty) empty.hidden = rows.some(row => !row.hidden);
+}
+
 app.addEventListener('input', event => {
   const target = event.target as HTMLInputElement;
   if (target.hasAttribute('data-pool-search')) {
@@ -1637,16 +1666,7 @@ app.addEventListener('input', event => {
     return;
   }
   if (target.hasAttribute('data-country-search')) {
-    const query = target.value.trim().toLowerCase();
-    const picker = target.closest<HTMLElement>('[data-country-picker]');
-    if (picker) {
-      const rows = [...picker.querySelectorAll<HTMLLIElement>('[data-country-list] li')];
-      rows.forEach(row => {
-        const haystack = `${row.getAttribute('data-search') ?? ''} ${row.querySelector('.country-name')?.textContent ?? ''} ${row.querySelector('.country-code')?.textContent ?? ''}`.toLowerCase();
-        row.hidden = !haystack.includes(query);
-      });
-      picker.querySelector<HTMLElement>('[data-country-empty]')!.hidden = rows.some(row => !row.hidden);
-    }
+    applyCountryFilter(target);
     return;
   }
   if (target.hasAttribute('data-setting-number') && Number.isFinite(Number(target.value))) {

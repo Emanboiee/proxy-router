@@ -44,12 +44,21 @@
   width: 52px;
   height: 52px;
   flex: 0 0 auto;
+  overflow: hidden;
   border-radius: 50%;
   background: #171b21;
   border: 1px solid var(--console-line);
-  font-size: 1.7rem;
-  line-height: 1;
 }
+
+:root[data-layout="console"] .nord-flag-lg .flag-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+:root[data-layout="console"] .nord-flag-lg .ui-icon { width: 26px; height: 26px; color: var(--console-muted); }
 
 :root[data-layout="console"] .nord-place-copy { min-width: 0; }
 
@@ -128,13 +137,22 @@
   width: 34px;
   height: 34px;
   padding: 0;
+  overflow: hidden;
   border-radius: 50%;
   border: 1px solid var(--console-line);
   background: #14171c;
-  font-size: 1rem;
-  line-height: 1;
   cursor: pointer;
 }
+
+:root[data-layout="console"] .nord-quick-chip .flag-img {
+  display: block;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+:root[data-layout="console"] .nord-quick-chip .ui-icon { width: 18px; height: 18px; color: var(--console-muted); }
 
 :root[data-layout="console"] .nord-quick-chip:hover { background: #1b1f26; }
 :root[data-layout="console"] .nord-quick-chip.is-selected {
@@ -142,7 +160,25 @@
   background: color-mix(in srgb, var(--console-accent) 16%, #14171c);
 }
 
-:root[data-layout="console"] .nord-search-wrap { position: relative; }
+:root[data-layout="console"] .nord-search-row { display: flex; align-items: center; gap: 8px; }
+:root[data-layout="console"] .nord-search-wrap { position: relative; flex: 1; min-width: 0; }
+
+:root[data-layout="console"] .nord-refresh-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--console-line);
+  background: #101216;
+  color: var(--console-muted);
+  cursor: pointer;
+}
+
+:root[data-layout="console"] .nord-refresh-btn:hover { background: #171b21; color: var(--console-ink); }
+:root[data-layout="console"] .nord-refresh-btn .ui-icon { width: 17px; height: 17px; display: block; }
 
 :root[data-layout="console"] .nord-search {
   width: 100%;
@@ -163,11 +199,13 @@
   right: 11px;
   top: 50%;
   transform: translateY(-50%);
+  display: grid;
+  place-items: center;
   color: var(--console-muted);
   pointer-events: none;
-  font-size: 1rem;
-  line-height: 1;
 }
+
+:root[data-layout="console"] .nord-search-icon .ui-icon { width: 16px; height: 16px; display: block; }
 
 :root[data-layout="console"] .nord-country-list {
   display: flex;
@@ -208,11 +246,20 @@
   width: 26px;
   height: 26px;
   flex: 0 0 auto;
+  overflow: hidden;
   border-radius: 50%;
   background: #171b21;
-  font-size: .86rem;
-  line-height: 1;
 }
+
+:root[data-layout="console"] .nord-row .country-flag .flag-img {
+  display: block;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+:root[data-layout="console"] .nord-row .country-flag .ui-icon { width: 16px; height: 16px; color: var(--console-muted); }
 
 :root[data-layout="console"] .nord-row .country-name {
   flex: 1;
@@ -327,15 +374,20 @@
 
 @media (max-width: 650px) {
   :root[data-layout="console"] .hero.nord-hero { padding: 12px; gap: 8px; border-radius: 12px; }
-  :root[data-layout="console"] .nord-flag-lg { width: 40px; height: 40px; font-size: 1.3rem; }
+  :root[data-layout="console"] .nord-flag-lg { width: 40px; height: 40px; }
+  :root[data-layout="console"] .nord-flag-lg .ui-icon { width: 20px; height: 20px; }
+  :root[data-layout="console"] .nord-refresh-btn { width: 36px; height: 36px; }
   :root[data-layout="console"] .nord-hero .hero-country-name { font-size: 1.15rem; }
   :root[data-layout="console"] .nord-hero .power { width: 60px; height: 60px; }
   :root[data-layout="console"] .nord-hero .power .node .power-glyph { width: 20px; height: 20px; }
-  :root[data-layout="console"] .nord-quick-chip { width: 30px; height: 30px; font-size: .9rem; }
+  :root[data-layout="console"] .nord-quick-chip { width: 30px; height: 30px; }
+  :root[data-layout="console"] .nord-quick-chip .flag-img { width: 22px; height: 22px; }
+  :root[data-layout="console"] .nord-quick-chip .ui-icon { width: 16px; height: 16px; }
   :root[data-layout="console"] .nord-search { min-height: 36px; font-size: .78rem; }
   :root[data-layout="console"] .nord-country-list { max-height: 6.5rem; }
   :root[data-layout="console"] .nord-row { min-height: 34px; padding: 4px 8px; font-size: .78rem; }
-  :root[data-layout="console"] .nord-row .country-flag { width: 22px; height: 22px; font-size: .76rem; }
+  :root[data-layout="console"] .nord-row .country-flag { width: 22px; height: 22px; }
+  :root[data-layout="console"] .nord-row .country-flag .flag-img { width: 22px; height: 22px; }
   :root[data-layout="console"] .world-map { max-height: 170px; }
   :root[data-layout="console"] .nord-map-card { padding: 10px 12px; }
   /* Keep the Throughput card above the map on phones so its chart stays in

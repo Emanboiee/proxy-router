@@ -11,11 +11,15 @@ test('browser preview Horizontal Home keeps the searchable country panel', async
   const rows = panel.locator('button.country-row');
   await expect(rows).toHaveCount(4);
   expect(await rows.allTextContents()).toEqual([
-    '🌐AutomaticANY',
-    '🇳🇱NetherlandsNL',
-    '🇸🇬SingaporeSG',
-    '🇺🇸United StatesUS',
+    'AutomaticANY',
+    'NetherlandsNL',
+    'SingaporeSG',
+    'United StatesUS',
   ]);
+  await expect(rows.nth(0).locator('svg.globe-icon')).toBeVisible();
+  await expect(rows.nth(1).locator('img.flag-img')).toHaveAttribute('src', '/flags/nl.svg');
+  await expect(rows.nth(2).locator('img.flag-img')).toHaveAttribute('src', '/flags/sg.svg');
+  await expect(rows.nth(3).locator('img.flag-img')).toHaveAttribute('src', '/flags/us.svg');
   await expect(panel.locator('.country-current-name')).toHaveText('United States');
   await expect(rows.nth(0)).toHaveAttribute('aria-pressed', 'true');
 

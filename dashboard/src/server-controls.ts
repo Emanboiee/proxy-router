@@ -1,4 +1,5 @@
 import type { Provider } from './controller';
+import {flagImage, globeIcon, refreshIcon, searchIcon} from './icons';
 
 function esc(value: string): string {
   return value.replace(/[&<>"']/g, character =>
@@ -8,12 +9,6 @@ function esc(value: string): string {
 function countryName(code: string): string {
   try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; }
   catch { return code; }
-}
-
-function countryFlag(code: string): string {
-  return /^[A-Z]{2}$/.test(code)
-    ? String.fromCodePoint(...[...code].map(character => 0x1F1E6 + character.charCodeAt(0) - 65))
-    : '';
 }
 
 export interface CountryInventoryItem {
@@ -63,7 +58,7 @@ export function countryInventory(options: Pick<CountryPickerOptions, 'providers'
 }
 
 function flagBadge(code: string): string {
-  return `<span class="nord-flag" aria-hidden="true">${code ? countryFlag(code) : '🌐'}</span>`;
+  return `<span class="nord-flag" aria-hidden="true">${code ? flagImage(code) : globeIcon()}</span>`;
 }
 
 /**
@@ -86,21 +81,24 @@ export function nordLocationsList(options: CountryPickerOptions & { scope?: stri
   const searchId = 'country-search';
   const quick = [...inventory].sort((a, b) => (b.count - a.count) || a.code.localeCompare(b.code)).slice(0, 5);
   const quickRow = `<div class="nord-quick-row" aria-label="Popular countries">
-    <button type="button" class="nord-quick-chip ${current === '' ? 'is-selected' : ''}" data-action="pick-country" data-country="" aria-pressed="${current === ''}" aria-label="Automatic" title="Automatic">🌐</button>
-    ${quick.map(item => `<button type="button" class="nord-quick-chip ${current === item.code ? 'is-selected' : ''}" data-action="pick-country" data-country="${esc(item.code)}" aria-pressed="${current === item.code}" aria-label="${esc(countryName(item.code))}" title="${esc(countryName(item.code))} (${item.count})">${countryFlag(item.code)}</button>`).join('')}
+    <button type="button" class="nord-quick-chip ${current === '' ? 'is-selected' : ''}" data-action="pick-country" data-country="" aria-pressed="${current === ''}" aria-label="Automatic" title="Automatic">${globeIcon()}</button>
+    ${quick.map(item => `<button type="button" class="nord-quick-chip ${current === item.code ? 'is-selected' : ''}" data-action="pick-country" data-country="${esc(item.code)}" aria-pressed="${current === item.code}" aria-label="${esc(countryName(item.code))}" title="${esc(countryName(item.code))} (${item.count})">${flagImage(item.code)}</button>`).join('')}
   </div>`;
 
   const rows = [
-    `<li data-country-entry data-search="automatic auto any"><button type="button" class="country-row nord-row ${current === '' ? 'is-selected' : ''}" data-action="pick-country" data-country="" aria-pressed="${current === ''}" ${options.busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">🌐</span><span class="country-name">Automatic</span><span class="country-code">ANY</span></button></li>`,
-    ...inventory.map(item => `<li data-country-entry data-search="${esc(countryName(item.code).toLowerCase())} ${item.code.toLowerCase()} ${esc(item.servers.map(entry => entry.server).join(' ').toLowerCase())}"><button type="button" class="country-row nord-row ${current === item.code ? 'is-selected' : ''}" data-action="pick-country" data-country="${esc(item.code)}" data-count="${item.count}" aria-pressed="${current === item.code}" aria-label="${esc(countryName(item.code))}, ${item.count} installed server${item.count === 1 ? '' : 's'}" ${options.busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">${countryFlag(item.code)}</span><span class="country-name">${esc(countryName(item.code))}</span><span class="country-code">${esc(item.code)}</span></button></li>`),
+    `<li data-country-entry data-search="automatic auto any"><button type="button" class="country-row nord-row ${current === '' ? 'is-selected' : ''}" data-action="pick-country" data-country="" aria-pressed="${current === ''}" ${options.busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">${globeIcon()}</span><span class="country-name">Automatic</span><span class="country-code">ANY</span></button></li>`,
+    ...inventory.map(item => `<li data-country-entry data-search="${esc(countryName(item.code).toLowerCase())} ${item.code.toLowerCase()} ${esc(item.servers.map(entry => entry.server).join(' ').toLowerCase())}"><button type="button" class="country-row nord-row ${current === item.code ? 'is-selected' : ''}" data-action="pick-country" data-country="${esc(item.code)}" data-count="${item.count}" aria-pressed="${current === item.code}" aria-label="${esc(countryName(item.code))}, ${item.count} installed server${item.count === 1 ? '' : 's'}" ${options.busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">${flagImage(item.code)}</span><span class="country-name">${esc(countryName(item.code))}</span><span class="country-code">${esc(item.code)}</span></button></li>`),
   ].join('');
 
   return `<div class="nord-locations" data-country-picker data-nord-provider="${esc(provider.id)}">
     ${quickRow}
-    <div class="nord-search-wrap">
-      <label class="sr-only" for="${esc(searchId)}">Search countries or servers</label>
-      <input id="${esc(searchId)}" class="country-search nord-search" type="search" data-country-search placeholder="Search countries or servers" autocomplete="off" ${options.busy ? 'disabled' : ''}>
-      <span class="nord-search-icon" aria-hidden="true">⌕</span>
+    <div class="nord-search-row">
+      <div class="nord-search-wrap">
+        <label class="sr-only" for="${esc(searchId)}">Search countries or servers</label>
+        <input id="${esc(searchId)}" class="country-search nord-search" type="search" data-country-search placeholder="Search countries or servers" autocomplete="off" ${options.busy ? 'disabled' : ''}>
+        <span class="nord-search-icon" aria-hidden="true">${searchIcon()}</span>
+      </div>
+      <button type="button" class="nord-refresh-btn" data-action="refresh-countries" aria-label="Refresh countries and servers" title="Refresh countries and servers" ${options.busy ? 'disabled' : ''}>${refreshIcon()}</button>
     </div>
     <ul class="country-list nord-country-list" data-country-list>${rows}</ul>
     <p class="country-empty nord-empty-match" data-country-empty hidden>No matching countries or servers.</p>
@@ -113,8 +111,8 @@ export function countryList(provider: Provider, busy: boolean): string {
   const countries = Array.from(new Set(Object.values(provider.serverCountries ?? {})))
     .sort((a, b) => countryName(a).localeCompare(countryName(b)));
   const rows = [
-    `<li><button type="button" class="country-row" data-action="pick-country" data-country="" aria-pressed="${current === ''}" ${busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">🌐</span><span class="country-name">Automatic</span><span class="country-code">ANY</span></button></li>`,
-    ...countries.map(code => `<li><button type="button" class="country-row" data-action="pick-country" data-country="${esc(code)}" aria-pressed="${code === current}" ${busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">${countryFlag(code)}</span><span class="country-name">${esc(countryName(code))}</span><span class="country-code">${esc(code)}</span></button></li>`),
+    `<li><button type="button" class="country-row" data-action="pick-country" data-country="" aria-pressed="${current === ''}" ${busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">${globeIcon()}</span><span class="country-name">Automatic</span><span class="country-code">ANY</span></button></li>`,
+    ...countries.map(code => `<li><button type="button" class="country-row" data-action="pick-country" data-country="${esc(code)}" aria-pressed="${code === current}" ${busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">${flagImage(code)}</span><span class="country-name">${esc(countryName(code))}</span><span class="country-code">${esc(code)}</span></button></li>`),
   ].join('');
   return `<div class="country-picker" data-country-picker>
     <label class="country-search-label" for="country-search">Search locations</label>

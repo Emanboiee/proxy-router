@@ -60,11 +60,15 @@ test('Overview country selector pins a provider to Singapore and back to automat
   const rows = hero.locator('button.country-row');
   await expect(rows).toHaveCount(4);
   expect(await rows.allTextContents()).toEqual([
-    '🌐AutomaticANY',
-    '🇩🇪GermanyDE',
-    '🇸🇬SingaporeSG',
-    '🇺🇸United StatesUS',
+    'AutomaticANY',
+    'GermanyDE',
+    'SingaporeSG',
+    'United StatesUS',
   ]);
+  await expect(rows.nth(0).locator('svg.globe-icon')).toBeVisible();
+  await expect(rows.nth(1).locator('img.flag-img')).toHaveAttribute('src', '/flags/de.svg');
+  await expect(rows.nth(2).locator('img.flag-img')).toHaveAttribute('src', '/flags/sg.svg');
+  await expect(rows.nth(3).locator('img.flag-img')).toHaveAttribute('src', '/flags/us.svg');
   await expect(hero.getByRole('heading', {name: 'United States'})).toBeVisible();
   await expect(rows.nth(0)).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.topbar .country-row')).toHaveCount(0);
