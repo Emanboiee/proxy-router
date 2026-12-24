@@ -57,6 +57,8 @@ let selectedServerProvider='';
 let renderedPageMarkup = '';
 /** Focus to restore after a re-render (e.g. the country row that was just clicked). */
 let pickerFocusSelector = '';
+/** Open map cluster key (comma-separated country codes) or empty. */
+let mapClusterOpen = '';
 let exitMap: ExitMap | null = null;
 let exitMapError: string | null = null;
 /** Dev-server bridge flag: browser preview reading the real proxy-router runtime. */
@@ -544,15 +546,46 @@ function consoleCountryHero(): string {
 }
 
 /** World map of installed exits, NordVPN-style: countries with exits tinted, count bubbles on top. */
+/** Nearby pins within this many viewBox units group into one cluster bubble. */
+const MAP_CLUSTER_DISTANCE = 15;
+
+interface MapPin { codes: string[]; count: number; x: number; y: number; }
+
+/** Group country pins that would otherwise overlap on the small world map. */
+function clusterMapPins(points: Array<{code: string; count: number; x: number; y: number}>): MapPin[] {
+  const clusters: Array<{items: typeof points; count: number; x: number; y: number}> = [];
+  for (const item of [...points].sort((a, b) => b.count - a.count || a.code.localeCompare(b.code))) {
+    let merged = false;
+    for (const cluster of clusters) {
+      if (Math.hypot(cluster.x - item.x, cluster.y - item.y) <= MAP_CLUSTER_DISTANCE) {
+        cluster.items.push(item);
+        cluster.count += item.count;
+        cluster.x = cluster.items.reduce((sum, entry) => sum + entry.x * entry.count, 0) / cluster.count;
+        cluster.y = cluster.items.reduce((sum, entry) => sum + entry.y * entry.count, 0) / cluster.count;
+        merged = true;
+        break;
+      }
+    }
+    if (!merged) clusters.push({items: [item], count: item.count, x: item.x, y: item.y});
+  }
+  return clusters.map(cluster => ({codes: cluster.items.map(item => item.code), count: cluster.count, x: cluster.x, y: cluster.y}));
+}
+
+/** World map of installed exits: tinted countries, clustered count pins, click to pin. */
 function consoleWorldMap(): string {
   const inventory = countryInventory({providers: snapshot.providers, exitMap});
   const byCode = new Map(inventory.map(item => [item.code, item]));
   const exitCoords = new Map((exitMap?.countries ?? []).map(item => [item.code, [item.lon, item.lat] as [number, number]]));
-  const paths = Object.entries(WORLD_PATHS).map(([code, d]) =>
-    `<path class="world-country ${byCode.has(code) ? 'has-exits' : ''}" data-map-country="${code}" d="${d}"/>`
-  ).join('');
   const selectedCode = snapshot.providers.find(p => p.capabilities?.countrySelection)?.preferredCountry ?? '';
-  const bubbles = [...inventory].sort((a, b) => a.count - b.count).map(item => {
+  const paths = Object.entries(WORLD_PATHS).map(([code, d]) => {
+    const item = byCode.get(code);
+    const classes = ['world-country', item ? 'has-exits' : '', code === selectedCode ? 'is-pinned' : ''].filter(Boolean).join(' ');
+    const title = item ? `<title>${esc(countryName(code))} · ${item.count} installed config${item.count === 1 ? '' : 's'}</title>` : '';
+    return `<path class="${classes}" ${item ? `data-map-country="${code}"` : ''} d="${d}">${title}</path>`;
+  }).join('');
+
+  const points: Array<{code: string; count: number; x: number; y: number}> = [];
+  for (const item of inventory) {
     let x: number | null = null;
     let y: number | null = null;
     const coords = exitCoords.get(item.code);
@@ -563,21 +596,44 @@ function consoleWorldMap(): string {
       for (let i = 0; i + 1 < nums.length; i += 2) { sx += nums[i]; sy += nums[i + 1]; n++; }
       if (n) { x = sx / n; y = sy / n; }
     } else if (item.code === 'SG') { x = 103.8 + 180; y = 83 - 1.35; }
-    if (x === null || y === null) return '';
-    const selected = item.code === selectedCode;
-    const radius = Math.min(7.4, 4.2 + item.count * 0.22);
-    return `<g class="map-bubble ${selected ? 'is-selected' : ''}" data-map-country="${esc(item.code)}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><circle r="${radius.toFixed(1)}"/><text dy="1.35">${item.count}</text></g>`;
+    if (x !== null && y !== null) points.push({code: item.code, count: item.count, x, y});
+  }
+
+  const pins = clusterMapPins(points).map(pin => {
+    const left = (pin.x / 360) * 100;
+    const top = (pin.y / 141) * 100;
+    const selected = pin.codes.includes(selectedCode);
+    if (pin.codes.length === 1) {
+      const code = pin.codes[0];
+      const label = `${countryName(code)}, ${pin.count} installed config${pin.count === 1 ? '' : 's'}`;
+      return `<button type="button" class="map-pin ${selected ? 'is-selected' : ''}" style="left:${left.toFixed(2)}%;top:${top.toFixed(2)}%" data-action="pick-country" data-country="${esc(code)}" aria-label="${esc(label)}" title="${esc(label)}">${pin.count}</button>`;
+    }
+    const key = pin.codes.join(',');
+    const open = mapClusterOpen === key;
+    const names = pin.codes.map(code => `${countryName(code)} (${byCode.get(code)?.count ?? 0})`).join(', ');
+    const label = `${pin.codes.length} nearby countries, ${pin.count} installed configs: ${names}`;
+    return `<button type="button" class="map-pin is-cluster ${selected ? 'is-selected' : ''}" style="left:${left.toFixed(2)}%;top:${top.toFixed(2)}%" data-action="toggle-map-cluster" data-cluster="${esc(key)}" aria-expanded="${open}" aria-label="${esc(label)}" title="${esc(label)}">${pin.count}</button>`;
   }).join('');
+
+  const openPin = mapClusterOpen ? clusterMapPins(points).find(pin => pin.codes.length > 1 && pin.codes.join(',') === mapClusterOpen) : undefined;
+  const clusterMenu = openPin ? `<div class="map-cluster-menu" role="menu" aria-label="Countries in this cluster" style="left:${Math.min(84, Math.max(16, (openPin.x / 360) * 100)).toFixed(2)}%;top:${((openPin.y / 141) * 100).toFixed(2)}%">
+    ${openPin.codes.map(code => {
+      const item = byCode.get(code);
+      return `<button type="button" class="map-cluster-item" role="menuitem" data-action="pick-country" data-country="${esc(code)}" aria-pressed="${code === selectedCode}">${flagImage(code)}<span class="map-cluster-name">${esc(countryName(code))}</span><span class="map-cluster-count">${item?.count ?? 0}</span></button>`;
+    }).join('')}
+  </div>` : '';
+
   const summary = inventory.length
     ? `${inventory.length} countries · ${inventory.reduce((sum, item) => sum + item.count, 0)} installed configs`
     : 'No installed exits yet';
   return `<section class="card nord-map-card" aria-label="World map">
     <div class="card-h"><h2>World map</h2><span class="nord-map-summary">${esc(summary)}</span></div>
     <div class="nord-map-wrap">
-      <svg class="world-map" viewBox="${WORLD_VIEWBOX}" role="img" aria-label="World map of installed VPN exits" preserveAspectRatio="xMidYMid meet">
+      <svg class="world-map" viewBox="${WORLD_VIEWBOX}" aria-hidden="true" focusable="false" preserveAspectRatio="xMidYMid meet">
         <g class="world-land">${paths}</g>
-        <g class="world-bubbles">${bubbles}</g>
       </svg>
+      <div class="map-pins" role="group" aria-label="Installed exit locations">${pins}</div>
+      ${clusterMenu}
     </div>
   </section>`;
 }
@@ -1166,7 +1222,7 @@ async function refreshEngineData(): Promise<void> {
   await refreshEngineConfig();
   try { routingState = await getRouting(); } catch { /* keep the last good read */ }
 }
-function navigate(focus: boolean): void { pickerFocusSelector = ''; const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Home' && (isTauri() || livePreview)) void refreshExitMap(); }
+function navigate(focus: boolean): void { pickerFocusSelector = ''; mapClusterOpen = ''; const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Home' && (isTauri() || livePreview)) void refreshExitMap(); }
 function formInput(form: HTMLFormElement, name: string): string { return (new FormData(form).get(name) as string | null ?? '').trim(); }
 function readProfileDraft(form: HTMLFormElement): Omit<Profile, 'id' | 'updatedAt'> {
   if (form.hasAttribute('data-route-rules')) {
@@ -1326,6 +1382,10 @@ app.addEventListener('click', event => {
     return;
   }
   closeProfileMenus();
+  if (mapClusterOpen && !element.closest('.map-cluster-menu, [data-action="toggle-map-cluster"]')) {
+    mapClusterOpen = '';
+    if (!element.closest('[data-action]')) { render(); return; }
+  }
   const mapCountry = element.closest<Element>('[data-map-country]');
   if (mapCountry && !element.closest('[data-action]')) {
     const code = mapCountry.getAttribute('data-map-country') ?? '';
@@ -1376,7 +1436,13 @@ app.addEventListener('click', event => {
       await perform(() => action === 'connect' ? controller.connect() : action === 'disconnect' ? controller.disconnect() : controller.reconnect());
     })().catch(error => { busy = false; engineActionLabel = ''; render(); announce(String(error)); });
   }
+  else if (action === 'toggle-map-cluster') {
+    const key = target.dataset.cluster ?? '';
+    mapClusterOpen = mapClusterOpen === key ? '' : key;
+    render();
+  }
   else if (action === 'pick-country') {
+    mapClusterOpen = '';
     const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
     if (selectable.length && !selectable.some(provider => provider.id === selectedServerProvider)) {
       selectedServerProvider = selectable[0].id;

@@ -136,6 +136,7 @@
   place-items: center;
   width: 34px;
   height: 34px;
+  min-height: 0;
   padding: 0;
   overflow: hidden;
   border-radius: 50%;
@@ -168,6 +169,7 @@
   place-items: center;
   width: 40px;
   height: 40px;
+  min-height: 0;
   flex: 0 0 auto;
   padding: 0;
   border-radius: 10px;
@@ -319,54 +321,127 @@
 }
 
 :root[data-layout="console"] .nord-map-wrap {
+  position: relative;
+  aspect-ratio: 360 / 141;
+  width: 100%;
   overflow: hidden;
   border-radius: 12px;
   border: 1px solid var(--console-line);
-  background: radial-gradient(120% 120% at 30% 10%, #122036 0%, #080d16 68%);
+  background: radial-gradient(120% 120% at 30% 10%, #101d31 0%, #070b12 70%);
 }
 
 :root[data-layout="console"] .world-map {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
-  height: auto;
-  max-height: 300px;
+  height: 100%;
 }
 
 :root[data-layout="console"] .world-country {
-  fill: #1c2430;
+  fill: #151d29;
   stroke: #0a0f16;
-  stroke-width: .25;
+  stroke-width: .18;
 }
 
 :root[data-layout="console"] .world-country.has-exits {
-  fill: #2c466d;
+  fill: #24425f;
   cursor: pointer;
 }
 
-:root[data-layout="console"] .world-country.has-exits:hover { fill: #3c6094; }
+:root[data-layout="console"] .world-country.has-exits:hover { fill: #315a80; }
 
-:root[data-layout="console"] .map-bubble { cursor: pointer; }
-:root[data-layout="console"] .map-bubble circle {
-  fill: var(--console-accent);
-  opacity: .92;
-  stroke: #0a0f16;
-  stroke-width: .6;
+:root[data-layout="console"] .world-country.is-pinned {
+  fill: #3a6b9a;
+  stroke: var(--console-accent);
+  stroke-width: .4;
 }
 
-:root[data-layout="console"] .map-bubble.is-selected circle {
-  fill: #5aa9ff;
-  stroke: #ffffff;
-  stroke-width: .8;
-}
+:root[data-layout="console"] .map-pins { position: absolute; inset: 0; pointer-events: none; }
 
-:root[data-layout="console"] .map-bubble text {
-  fill: #0a0a08;
-  font-size: 4.5px;
+:root[data-layout="console"] .map-pin {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  min-height: 0;
+  height: 22px;
+  padding: 0 5px;
+  transform: translate(-50%, -50%);
+  border: 0;
+  border-radius: 999px;
+  background: var(--console-accent);
+  color: #0a0a08;
+  font-size: 10px;
   font-weight: 700;
-  text-anchor: middle;
-  pointer-events: none;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--console-accent) 16%, transparent), 0 2px 6px rgba(0, 0, 0, .5);
 }
+
+:root[data-layout="console"] .map-pin:hover,
+:root[data-layout="console"] .map-pin:focus-visible {
+  transform: translate(-50%, -50%) scale(1.12);
+  z-index: 3;
+}
+
+:root[data-layout="console"] .map-pin:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+
+:root[data-layout="console"] .map-pin.is-cluster {
+  min-width: 26px;
+  min-height: 0;
+  height: 26px;
+  font-size: 11px;
+  background: #59a7ff;
+  color: #04101f;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #59a7ff 22%, transparent), 0 2px 6px rgba(0, 0, 0, .5);
+}
+
+:root[data-layout="console"] .map-pin.is-selected {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px color-mix(in srgb, var(--console-accent) 24%, transparent), 0 2px 6px rgba(0, 0, 0, .5);
+}
+
+:root[data-layout="console"] .map-cluster-menu {
+  position: absolute;
+  z-index: 6;
+  transform: translate(-50%, 16px);
+  display: grid;
+  gap: 2px;
+  min-width: 176px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--console-line);
+  background: #0f141b;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .55);
+}
+
+:root[data-layout="console"] .map-cluster-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--console-ink);
+  font-size: .8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+:root[data-layout="console"] .map-cluster-item:hover,
+:root[data-layout="console"] .map-cluster-item:focus-visible { background: #1a2029; outline: none; }
+:root[data-layout="console"] .map-cluster-item[aria-pressed="true"] { color: var(--console-accent); }
+:root[data-layout="console"] .map-cluster-item .flag-img { display: block; width: 20px; height: 20px; flex: 0 0 auto; border-radius: 50%; object-fit: cover; }
+:root[data-layout="console"] .map-cluster-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-layout="console"] .map-cluster-count { color: var(--console-muted); font-size: .7rem; font-variant-numeric: tabular-nums; }
+
+/* Keep the sample Throughput card compact instead of stretching its chart. */
+:root[data-layout="console"] .right-col > .card:not(.nord-map-card) .spark { height: 150px; }
 
 @media (max-width: 900px) {
   :root[data-layout="console"] .g-hero { grid-template-columns: minmax(0, 1fr); }
@@ -388,12 +463,14 @@
   :root[data-layout="console"] .nord-row { min-height: 34px; padding: 4px 8px; font-size: .78rem; }
   :root[data-layout="console"] .nord-row .country-flag { width: 22px; height: 22px; }
   :root[data-layout="console"] .nord-row .country-flag .flag-img { width: 22px; height: 22px; }
-  :root[data-layout="console"] .world-map { max-height: 170px; }
   :root[data-layout="console"] .nord-map-card { padding: 10px 12px; }
+  :root[data-layout="console"] .map-pin { min-width: 19px; height: 19px; min-height: 0; padding: 0 4px; font-size: 9px; }
+  :root[data-layout="console"] .map-pin.is-cluster { min-width: 23px; height: 23px; min-height: 0; font-size: 10px; }
+  :root[data-layout="console"] .map-cluster-menu { min-width: 158px; }
   /* Keep the Throughput card above the map on phones so its chart stays in
      the first viewport (and its hover tooltip stays reachable). */
   :root[data-layout="console"] .right-col { display: flex; flex-direction: column; }
   :root[data-layout="console"] .right-col > .nord-map-card { order: 2; }
   :root[data-layout="console"] .right-col > .card:not(.nord-map-card) { order: 1; }
-  :root[data-layout="console"] .spark { height: 140px; }
+  :root[data-layout="console"] .right-col > .card:not(.nord-map-card) .spark { height: 130px; }
 }

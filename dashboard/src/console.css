@@ -142,6 +142,13 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
 
 /* Console Overview: hairline cards, lime accent, mono telemetry, no glows. */
 :root[data-layout="console"] .console-page { animation: none; }
+/* The dashboard rebuilds #main on every action and poll. Entrance choreography
+   must not replay on those rebuilds or the whole screen bounces. */
+:root[data-layout="console"] .page-section,
+:root[data-layout="console"] .page-section > *,
+:root[data-layout="console"] .page-section .cards > *,
+:root[data-layout="console"] .page-section .two-column > *,
+:root[data-layout="console"] .page-section .layout-presets > * { animation: none; }
 /* Console motion: deliberate, quiet transitions on the controls that change state.
    The global prefers-reduced-motion rule in style.css disables all of these. */
 :root[data-layout="console"] .power .arc,
