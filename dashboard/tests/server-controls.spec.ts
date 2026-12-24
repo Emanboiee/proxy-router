@@ -60,7 +60,7 @@ test('Overview country selector pins a provider to Singapore and back to automat
   const hero = page.locator('.hero');
   await expect(hero.locator('#preferred-country option')).toHaveCount(4);
   expect(await hero.locator('#preferred-country option').allTextContents()).toEqual([
-    'Automatic · router chooses',
+    'Automatic',
     '🇩🇪 Germany (DE)',
     '🇸🇬 Singapore (SG)',
     '🇺🇸 United States (US)',

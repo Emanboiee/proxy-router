@@ -98,6 +98,12 @@ async function refreshDashboardState(): Promise<DashboardState> {
 }
 function announce(message: string): void { const toast = document.querySelector('#toast')!; toast.textContent = message; window.setTimeout(() => { if (toast.textContent === message) toast.textContent = ''; }, 2600); const region = document.querySelector('#announcement')!; region.textContent = message; }
 let nativeLayout: LayoutPreset | undefined;
+// Local-only preview shortcut: open http://127.0.0.1:1420/?layout=console to land
+// straight in the Signal Console layout without changing the saved theme.
+if (!isTauri() && new URLSearchParams(location.search).get('layout') === 'console') {
+  controller.setPreviewLayout('console');
+  snapshot = controller.snapshot();
+}
 function applyTheme(): void {
   const root = document.documentElement;
   root.dataset.scheme = snapshot.theme.scheme; root.dataset.accent = snapshot.theme.accent; root.dataset.density = snapshot.theme.density; root.dataset.layout = snapshot.theme.layout; root.dataset.contrast = snapshot.theme.contrast; root.dataset.motionSpeed = snapshot.theme.motionSpeed; root.dataset.motion = snapshot.theme.reducedMotion ? 'reduced' : 'full';
@@ -453,9 +459,17 @@ async function chooseCountry(country: string): Promise<void> {
   busy = true;
   render();
   try {
-    installDashboardState(await setProviderCountry(selectedServerProvider, country || null));
-    await refreshStatus({ silent: true });
-    await refreshExitMap();
+    if (isTauri()) {
+      installDashboardState(await setProviderCountry(selectedServerProvider, country || null));
+      await refreshStatus({ silent: true });
+      await refreshExitMap();
+    } else {
+      const provider = snapshot.providers.find(item => item.id === selectedServerProvider);
+      if (provider) provider.preferredCountry = country || null;
+      controller.setPreviewCountry(selectedServerProvider, country || null);
+      snapshot = controller.snapshot();
+      await refreshStatus({ silent: true });
+    }
     announce(country ? `Country set to ${countryName(country)}` : 'Country set to automatic · any country');
   } catch (error) {
     announce(error instanceof Error ? error.message : 'Could not select country');

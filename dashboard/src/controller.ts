@@ -100,7 +100,7 @@ const defaultState: Snapshot = {
   ],
   providers: [
     { id: 'warp', name: 'Cloudflare WARP', kind: 'warp', status: 'healthy', latency: 42, server: 'Automatic', servers: ['Automatic', 'Los Angeles', 'Singapore', 'Tokyo'] },
-    { id: 'proton', name: 'Proton VPN', kind: 'proton', status: 'healthy', latency: 68, server: '15-US-FREE-36', servers: ['15-US-FREE-36', '22-SG-FREE-15', '30-NL-FREE-21'] },
+    { id: 'proton', name: 'Proton VPN', kind: 'proton', status: 'healthy', latency: 68, server: '15-US-FREE-36', servers: ['15-US-FREE-36', '22-SG-FREE-15', '30-NL-FREE-21'], preferredCountry: null, serverCountries: {'15-US-FREE-36': 'US', '22-SG-FREE-15': 'SG', '30-NL-FREE-21': 'NL'}, capabilities: {serverSelection: true, reconnect: false, countrySelection: true} },
     { id: 'wireguard', name: 'WireGuard', kind: 'wireguard', status: 'degraded', latency: 112, server: 'wg-no-free-9', servers: ['wg-no-free-9', 'wg-no-free-12'] },
   ],
   settings: { launchAtLogin: false, closeToTray: true, disconnectOnNetworkLoss: true, autoSwitch: true, switchAfterErrors: 5, proxyPort: 2080, fullTunnel: false, logLevel: 'normal', tailscale: { mode: 'pause-tailscale' } },
@@ -241,6 +241,15 @@ export class LocalController {
   exportProfile(profileId = this.data.activeProfileId): string { const profile = this.data.profiles.find(item => item.id === profileId); if (!profile) throw new Error('Profile not found'); return JSON.stringify({ proxyRouterProfile: 1, profile }, null, 2); }
   async importProfile(raw: string): Promise<Snapshot> {
     return this.saveProfile(parseProfileExport(raw));
+  }
+  setPreviewLayout(layout: LayoutPreset): Snapshot {
+    this.data.theme.layout = layout;
+    return this.commit(`Layout set to ${layout}`);
+  }
+  setPreviewCountry(providerId: string, country: string | null): Snapshot {
+    const provider = this.data.providers.find(item => item.id === providerId);
+    if (provider) provider.preferredCountry = country || null;
+    return this.commit(country ? `Country set to ${country}` : 'Country set to automatic');
   }
   reset(): Snapshot { this.data = clone(defaultState); writeStored(STORAGE_KEY, JSON.stringify(this.data)); return this.snapshot(); }
 }

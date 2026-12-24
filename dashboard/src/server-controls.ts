@@ -21,7 +21,7 @@ export function countrySelect(provider: Provider, busy: boolean): string {
   const countries = Array.from(new Set(Object.values(provider.serverCountries ?? {})))
     .sort((a, b) => countryName(a).localeCompare(countryName(b)));
   const options = [
-    `<option value="">Automatic · router chooses</option>`,
+    `<option value="">Automatic</option>`,
     ...countries.map(code => `<option value="${esc(code)}" ${code === current ? 'selected' : ''}>${countryFlag(code)} ${esc(countryName(code))} (${esc(code)})</option>`),
   ].join('');
   return `<label for="preferred-country">Country</label>
