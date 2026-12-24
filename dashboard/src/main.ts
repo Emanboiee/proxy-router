@@ -355,29 +355,29 @@ function consoleHomePage(): string {
       <h1 class="console-title" tabindex="-1">${esc(title)}</h1>
       <div class="console-head-actions"><a class="console-routes-link" href="#profiles">Routes →</a><div class="console-profile-picker" data-profile-picker><button type="button" role="combobox" class="select-trigger" data-profile-trigger aria-label="Select profile" aria-haspopup="listbox" aria-expanded="false" aria-controls="console-profile-options"><span class="select-value">${esc(profile.name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="console-profile-options" role="listbox" aria-label="Profiles" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></div></div>
     </div>
-    <div class="grid g-hero">
+    <div class="nord-board">
       <section class="card hero nord-hero" aria-label="Connection">
         ${consoleCountryHero()}
       </section>
       <div class="right-col">
         ${consoleWorldMap()}
-        <div class="card">
+        <div class="card nord-throughput">
           <div class="card-h"><h2>Throughput</h2><div class="legend"><span class="sample-chip">Sample</span><span><i class="direct-dot" aria-hidden="true"></i>Direct</span></div></div>
           <div class="spark-wrap">
             <svg class="spark" viewBox="0 0 300 120" preserveAspectRatio="none" role="img" tabindex="0" data-points="${points.join(',')}" data-times="${times.join(',')}" aria-label="Sample throughput chart. Hover or use arrow keys to read values."><polyline points="${sparkPoints}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
             <div class="spark-tip" hidden aria-live="polite"><span class="spark-tip-time"></span><strong class="spark-tip-value"></strong><span class="tput-detail">peak ${max} Mb/s · avg ${avg} Mb/s · latest ${latest} Mb/s · min ${min} Mb/s · ${points.length} pts · sample</span></div>
           </div>
         </div>
+        <div class="grid g-2 nord-lower">
+          <section class="card"><div class="card-h"><h2>Top routed sites</h2><a class="btn sm" href="#profiles">Manage →</a></div>
+            <ul class="list">${siteRowsMarkup}</ul>
+            <div class="console-foot"><span>${live ? 'ENGINE ROUTES · FROM ROUTER.JSON' : 'LOCAL PROFILE · SELECTIVE ROUTING'}</span></div></section>
+          <section class="card activity"><div class="card-h"><h2>Activity</h2></div>
+            <ul class="event-log">${eventRows}</ul>
+            <div class="console-foot"><span>DASHBOARD LOG · NEWEST FIRST</span></div>
+          </section>
+        </div>
       </div>
-    </div>
-    <div class="grid g-2">
-      <section class="card"><div class="card-h"><h2>Top routed sites</h2><a class="btn sm" href="#profiles">Manage →</a></div>
-        <ul class="list">${siteRowsMarkup}</ul>
-        <div class="console-foot"><span>${live ? 'ENGINE ROUTES · FROM ROUTER.JSON' : 'LOCAL PROFILE · SELECTIVE ROUTING'}</span></div></section>
-      <section class="card activity"><div class="card-h"><h2>Activity</h2></div>
-        <ul class="event-log">${eventRows}</ul>
-        <div class="console-foot"><span>DASHBOARD LOG · NEWEST FIRST</span></div>
-      </section>
     </div>
   </section>`;
 }

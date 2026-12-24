@@ -3,9 +3,34 @@
    list, beside a world map of installed exits. Scoped to console layout so
    the other presets keep their existing styling. */
 
-:root[data-layout="console"] .g-hero {
-  grid-template-columns: minmax(320px, 360px) minmax(0, 1fr);
+:root[data-layout="console"] .nord-board {
+  display: grid;
+  grid-template-columns: minmax(400px, 440px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+/* Right side: compact map + compact throughput on top, sites/activity below.
+   The board stretches the selector to this column's height so there is no
+   dead black space under a shorter column. */
+:root[data-layout="console"] .right-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  align-content: start;
+  min-width: 0;
+}
+
+:root[data-layout="console"] .right-col > .nord-map-card { grid-column: 1; align-self: start; }
+:root[data-layout="console"] .right-col > .nord-throughput { grid-column: 2; align-self: start; }
+
+:root[data-layout="console"] .nord-lower {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   align-items: start;
+  gap: 16px;
+  margin-top: 0;
 }
 
 :root[data-layout="console"] .hero.nord-hero {
@@ -16,8 +41,9 @@
   place-items: stretch;
   align-content: start;
   gap: 12px;
+  height: 100%;
   min-height: 0;
-  padding: 18px;
+  padding: 20px;
   background: var(--console-card);
   border: 1px solid var(--console-line);
   border-radius: 16px;
@@ -41,8 +67,8 @@
 :root[data-layout="console"] .nord-flag-lg {
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
+  width: 56px;
+  height: 56px;
   flex: 0 0 auto;
   overflow: hidden;
   border-radius: 50%;
@@ -58,7 +84,7 @@
   object-fit: cover;
 }
 
-:root[data-layout="console"] .nord-flag-lg .ui-icon { width: 26px; height: 26px; color: var(--console-muted); }
+:root[data-layout="console"] .nord-flag-lg .ui-icon { width: 28px; height: 28px; color: var(--console-muted); }
 
 :root[data-layout="console"] .nord-place-copy { min-width: 0; }
 
@@ -84,7 +110,7 @@
 
 :root[data-layout="console"] .nord-hero .hero-country-name {
   margin: 2px 0 0;
-  font-size: 1.45rem;
+  font-size: 1.6rem;
   font-weight: 650;
   letter-spacing: -.03em;
   line-height: 1.15;
@@ -94,32 +120,33 @@
 
 :root[data-layout="console"] .nord-hero .hero-country-sub {
   margin: 3px 0 0;
-  font-size: .74rem;
+  font-size: .78rem;
   color: var(--console-muted);
   overflow-wrap: anywhere;
 }
 
 :root[data-layout="console"] .nord-hero .power {
-  width: 76px;
-  height: 76px;
+  width: 84px;
+  height: 84px;
   flex: 0 0 auto;
 }
 
 :root[data-layout="console"] .nord-hero .power .node .power-glyph {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
 }
 
 :root[data-layout="console"] .nord-provider-line {
   margin: 0;
-  font-size: .72rem;
+  font-size: .76rem;
   color: var(--console-muted);
 }
 
 :root[data-layout="console"] .nord-locations {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  flex: 1;
+  gap: 12px;
   min-height: 0;
   min-width: 0;
 }
@@ -134,8 +161,8 @@
 :root[data-layout="console"] .nord-quick-chip {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   min-height: 0;
   padding: 0;
   overflow: hidden;
@@ -147,13 +174,13 @@
 
 :root[data-layout="console"] .nord-quick-chip .flag-img {
   display: block;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   object-fit: cover;
 }
 
-:root[data-layout="console"] .nord-quick-chip .ui-icon { width: 18px; height: 18px; color: var(--console-muted); }
+:root[data-layout="console"] .nord-quick-chip .ui-icon { width: 20px; height: 20px; color: var(--console-muted); }
 
 :root[data-layout="console"] .nord-quick-chip:hover { background: #1b1f26; }
 :root[data-layout="console"] .nord-quick-chip.is-selected {
@@ -167,8 +194,8 @@
 :root[data-layout="console"] .nord-refresh-btn {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   min-height: 0;
   flex: 0 0 auto;
   padding: 0;
@@ -184,13 +211,13 @@
 
 :root[data-layout="console"] .nord-search {
   width: 100%;
-  min-height: 40px;
-  padding: 0 34px 0 12px;
+  min-height: 42px;
+  padding: 0 36px 0 12px;
   border-radius: 10px;
   border: 1px solid var(--console-line);
   background: #101216;
   color: var(--console-ink);
-  font-size: .82rem;
+  font-size: .86rem;
 }
 
 :root[data-layout="console"] .nord-search::placeholder { color: var(--console-muted); }
@@ -212,12 +239,13 @@
 :root[data-layout="console"] .nord-country-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  flex: 1;
+  gap: 3px;
   margin: 0;
   padding: 0;
   list-style: none;
+  min-height: 0;
   overflow-y: auto;
-  max-height: min(22rem, 44dvh);
   scrollbar-width: thin;
 }
 
@@ -227,16 +255,16 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  min-height: 42px;
-  padding: 5px 10px;
-  border-radius: 9px;
+  min-height: 46px;
+  padding: 6px 12px;
+  border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--console-ink);
   text-align: left;
-  font-size: .84rem;
+  font-size: .9rem;
   cursor: pointer;
 }
 
@@ -245,8 +273,8 @@
 :root[data-layout="console"] .nord-row .country-flag {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   flex: 0 0 auto;
   overflow: hidden;
   border-radius: 50%;
@@ -255,13 +283,13 @@
 
 :root[data-layout="console"] .nord-row .country-flag .flag-img {
   display: block;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   object-fit: cover;
 }
 
-:root[data-layout="console"] .nord-row .country-flag .ui-icon { width: 16px; height: 16px; color: var(--console-muted); }
+:root[data-layout="console"] .nord-row .country-flag .ui-icon { width: 18px; height: 18px; color: var(--console-muted); }
 
 :root[data-layout="console"] .nord-row .country-name {
   flex: 1;
@@ -279,12 +307,12 @@
 :root[data-layout="console"] .nord-row[data-count]::after {
   content: attr(data-count);
   flex: 0 0 auto;
-  min-width: 22px;
-  padding: 2px 7px;
+  min-width: 24px;
+  padding: 3px 8px;
   border-radius: 99px;
   background: #1a1e25;
   color: var(--console-muted);
-  font-size: .68rem;
+  font-size: .72rem;
   font-weight: 600;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -440,37 +468,49 @@
 :root[data-layout="console"] .map-cluster-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root[data-layout="console"] .map-cluster-count { color: var(--console-muted); font-size: .7rem; font-variant-numeric: tabular-nums; }
 
-/* Keep the sample Throughput card compact instead of stretching its chart. */
-:root[data-layout="console"] .right-col > .card:not(.nord-map-card) .spark { height: 150px; }
+/* Keep the sample Throughput card compact so it matches the small map card. */
+:root[data-layout="console"] .nord-throughput .spark { height: 120px; }
+
+@media (max-width: 1199px) {
+  /* Narrower windows stack the selector above the right-hand cards so no
+     empty column gap opens up under a shorter side. */
+  :root[data-layout="console"] .nord-board { grid-template-columns: minmax(0, 1fr); }
+  :root[data-layout="console"] .hero.nord-hero { height: auto; }
+  :root[data-layout="console"] .nord-locations { flex: none; }
+  :root[data-layout="console"] .nord-country-list { flex: none; max-height: min(24rem, 46dvh); }
+}
 
 @media (max-width: 900px) {
-  :root[data-layout="console"] .g-hero { grid-template-columns: minmax(0, 1fr); }
+  :root[data-layout="console"] .right-col { grid-template-columns: minmax(0, 1fr); }
+  :root[data-layout="console"] .right-col > .nord-map-card,
+  :root[data-layout="console"] .right-col > .nord-throughput { grid-column: 1; }
+  :root[data-layout="console"] .nord-lower { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 650px) {
-  :root[data-layout="console"] .hero.nord-hero { padding: 12px; gap: 8px; border-radius: 12px; }
-  :root[data-layout="console"] .nord-flag-lg { width: 40px; height: 40px; }
-  :root[data-layout="console"] .nord-flag-lg .ui-icon { width: 20px; height: 20px; }
-  :root[data-layout="console"] .nord-refresh-btn { width: 36px; height: 36px; }
-  :root[data-layout="console"] .nord-hero .hero-country-name { font-size: 1.15rem; }
-  :root[data-layout="console"] .nord-hero .power { width: 60px; height: 60px; }
-  :root[data-layout="console"] .nord-hero .power .node .power-glyph { width: 20px; height: 20px; }
-  :root[data-layout="console"] .nord-quick-chip { width: 30px; height: 30px; }
-  :root[data-layout="console"] .nord-quick-chip .flag-img { width: 22px; height: 22px; }
-  :root[data-layout="console"] .nord-quick-chip .ui-icon { width: 16px; height: 16px; }
-  :root[data-layout="console"] .nord-search { min-height: 36px; font-size: .78rem; }
-  :root[data-layout="console"] .nord-country-list { max-height: 6.5rem; }
-  :root[data-layout="console"] .nord-row { min-height: 34px; padding: 4px 8px; font-size: .78rem; }
-  :root[data-layout="console"] .nord-row .country-flag { width: 22px; height: 22px; }
-  :root[data-layout="console"] .nord-row .country-flag .flag-img { width: 22px; height: 22px; }
+  :root[data-layout="console"] .hero.nord-hero { padding: 14px; gap: 10px; border-radius: 12px; }
+  :root[data-layout="console"] .nord-flag-lg { width: 44px; height: 44px; }
+  :root[data-layout="console"] .nord-flag-lg .ui-icon { width: 22px; height: 22px; }
+  :root[data-layout="console"] .nord-refresh-btn { width: 38px; height: 38px; }
+  :root[data-layout="console"] .nord-hero .hero-country-name { font-size: 1.25rem; }
+  :root[data-layout="console"] .nord-hero .power { width: 64px; height: 64px; }
+  :root[data-layout="console"] .nord-hero .power .node .power-glyph { width: 22px; height: 22px; }
+  :root[data-layout="console"] .nord-quick-chip { width: 32px; height: 32px; }
+  :root[data-layout="console"] .nord-quick-chip .flag-img { width: 24px; height: 24px; }
+  :root[data-layout="console"] .nord-quick-chip .ui-icon { width: 17px; height: 17px; }
+  :root[data-layout="console"] .nord-search { min-height: 38px; font-size: .82rem; }
+  :root[data-layout="console"] .nord-country-list { max-height: 16rem; }
+  :root[data-layout="console"] .nord-row { min-height: 38px; padding: 4px 8px; font-size: .82rem; gap: 10px; }
+  :root[data-layout="console"] .nord-row .country-flag { width: 24px; height: 24px; }
+  :root[data-layout="console"] .nord-row .country-flag .flag-img { width: 24px; height: 24px; }
   :root[data-layout="console"] .nord-map-card { padding: 10px 12px; }
   :root[data-layout="console"] .map-pin { min-width: 19px; height: 19px; min-height: 0; padding: 0 4px; font-size: 9px; }
   :root[data-layout="console"] .map-pin.is-cluster { min-width: 23px; height: 23px; min-height: 0; font-size: 10px; }
   :root[data-layout="console"] .map-cluster-menu { min-width: 158px; }
   /* Keep the Throughput card above the map on phones so its chart stays in
      the first viewport (and its hover tooltip stays reachable). */
-  :root[data-layout="console"] .right-col { display: flex; flex-direction: column; }
+  :root[data-layout="console"] .right-col > .nord-throughput { order: 1; }
   :root[data-layout="console"] .right-col > .nord-map-card { order: 2; }
-  :root[data-layout="console"] .right-col > .card:not(.nord-map-card) { order: 1; }
-  :root[data-layout="console"] .right-col > .card:not(.nord-map-card) .spark { height: 130px; }
+  :root[data-layout="console"] .right-col > .nord-lower { order: 3; }
+  :root[data-layout="console"] .nord-throughput .spark { height: 130px; }
 }
