@@ -1,17 +1,16 @@
 import {resizeNativeWindow} from './window-layout';
 import {installWebSelects, syncWebSelects} from './web-select';
 import {applyDashboardPalette, polishDashboard} from './dashboard-polish';
-import {connectionControls, serverInventory} from './server-controls';
+import {connectionControls} from './server-controls';
 import './tokens.css';
 import './style.css';
-import { LocalController, manageDashboardServer, saveServerPreference, switchDashboardServer, applyEngineAction, applyDashboardProfile, deleteDashboardProfile, deleteDashboardProvider, getCachedLiveStatus, getDashboardState, getExitMap, getLiveStatus, getPreviewStatus, setProviderCountry, reportNavigationDone, reportPreviewFrame, saveDashboardProfile, saveDashboardProvider, setTrayStatus, states, type Accent, type Connection, type DashboardState, type Density, type ExitMap, type FallbackMode, type LayoutPreset, type MotionSpeed, type PreviewState, type Profile, type Provider, type ProviderKind, type RouteMode, type Scheme, type Snapshot, type Status, type TailscaleMode } from './controller';
-import { WORLD_PATHS, WORLD_VIEWBOX } from './world-paths';
+import { LocalController, manageDashboardServer, saveServerPreference, switchDashboardServer, applyEngineAction, applyDashboardProfile, deleteDashboardProfile, deleteDashboardProvider, getCachedLiveStatus, getDashboardState, getLiveStatus, getPreviewStatus, setProviderCountry, reportNavigationDone, reportPreviewFrame, saveDashboardProfile, saveDashboardProvider, setTrayStatus, states, type Accent, type Connection, type DashboardState, type Density, type FallbackMode, type LayoutPreset, type MotionSpeed, type PreviewState, type Profile, type Provider, type ProviderKind, type RouteMode, type Scheme, type Snapshot, type Status, type TailscaleMode } from './controller';
 import { open as openNativeFile } from '@tauri-apps/plugin-dialog';
 import { isTauri } from '@tauri-apps/api/core';
 import { parseProfileExport } from './controller';
 import { addRoute, applyPreset, getConfig, getNetwork, revealNetwork, selectRuleset, setNetworkDisconnect, getRouting, presetChoices, removeNetworkPreset, removeRoute, runNetworkAction, setNetworkAuto, setNetworkPreset, setRoutingMode, type EngineConfig, type NetworkPresetState, type RoutingState, type VpnRuleset } from './controller';
 
-const pages = ['Home', 'World', 'Profiles', 'Providers', 'Connectivity', 'Settings', 'Appearance'] as const;
+const pages = ['Home', 'Profiles', 'Providers', 'Connectivity', 'Settings', 'Appearance'] as const;
 type Page = typeof pages[number];
 const controller = new LocalController();
 let snapshot = controller.snapshot();
@@ -49,15 +48,7 @@ let networkState: NetworkPresetState | null = null;
 let livePayload: Record<string, unknown> | null = null;
 let routingState: RoutingState | null = null;
 let selectedServerProvider='';
-let exitMap: ExitMap | null = null;
-let worldLoaded = false;
-let worldLoading = false;
-let worldError: string | null = null;
-let worldCheckedAt = 0;
-let worldCardCountry: string | null = null;
-let worldCardSticky = false;
 let renderedPageMarkup = '';
-let serverDialogOpener: HTMLElement | null=null;
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
 const copy: Record<PreviewState, [string, string]> = {
@@ -76,9 +67,6 @@ const accents: { id: Accent; name: string; colour: string }[] = [
 ];
 
 app.innerHTML = `<aside class="rail"><header><img class="rail-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="32" height="32" decoding="async"><strong>proxy router</strong><button id="menu" aria-expanded="false" aria-controls="nav">Menu</button></header><nav id="nav" aria-label="Primary">${pages.map(item => `<a href="#${item.toLowerCase()}">${item}</a>`).join('')}</nav><div class="rail-status"><span class="status-dot" aria-hidden="true"></span><span id="rail-status">Local controller</span></div></aside><div class="workspace"><div class="topbar" role="banner"><span id="page-label">Home</span><span class="topbar-actions"><span class="badge" id="prototype-badge">Local prototype</span><span id="toast" role="status" aria-live="polite"></span></span></div><main id="main" tabindex="-1"></main><footer><span>Local data · router changes stay behind the controller</span><button id="preview" type="button">Preview states</button></footer></div><dialog id="preview-dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title">Preview a connection state</h2><p>These examples review the interface. They do not change your network or VPN.</p><label for="scenario">Connection state</label><select id="scenario">${states.map(item => `<option value="${item}">${copy[item][0]}</option>`).join('')}</select><div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button value="apply" class="primary">Show preview</button></div></form></dialog><dialog id="import-dialog" aria-labelledby="import-title"><form id="import-form" method="dialog"><h2 id="import-title">Import a profile</h2><p>Paste a proxy-router profile export. It is saved locally on this computer.</p><label for="profile-json">Profile JSON</label><textarea id="profile-json" rows="8" required placeholder="Profile export JSON"></textarea><div class="dialog-actions"><button value="cancel">Cancel</button><button value="import" class="primary">Import profile</button></div></form></dialog><dialog id="profile-dialog" aria-labelledby="profile-dialog-title"></dialog><dialog id="provider-dialog" aria-labelledby="provider-dialog-title"></dialog>`;
-app.insertAdjacentHTML('beforeend', '<dialog id="server-dialog" aria-labelledby="server-dialog-title"><div class="server-dialog-heading"><h2 id="server-dialog-title">Installed servers</h2><button type="button" data-action="close-servers">Close</button></div><label for="server-search">Search installed servers</label><input id="server-search" type="search" placeholder="Server name"><div id="server-inventory"></div><p id="server-dialog-feedback" role="status"></p></dialog>');
-const serverDialog=document.querySelector<HTMLDialogElement>('#server-dialog')!;
-serverDialog.addEventListener('close',()=>{ const opener=serverDialogOpener?.isConnected?serverDialogOpener:main.querySelector<HTMLElement>('[data-action="manage-servers"]'); opener?.focus(); });
 const main = document.querySelector<HTMLElement>('#main')!;
 const previewDialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!;
 const importDialog = document.querySelector<HTMLDialogElement>('#import-dialog')!;
@@ -297,27 +285,25 @@ function homeConnectionControls(): string {
  if(!providers.some(p=>p.id===selectedServerProvider)) selectedServerProvider=providers.find(p=>p.capabilities?.serverSelection)?.id??providers[0]?.id??'';
  return connectionControls(providers,selectedServerProvider,busy,livePayload?.up===true);
 }
-function updateServerInventory(): void {
- const provider=snapshot.providers.find(p=>p.id===selectedServerProvider);
- if(!provider)return;
- document.querySelector('#server-inventory')!.innerHTML=serverInventory(provider,document.querySelector<HTMLInputElement>('#server-search')!.value);
-}
-async function chooseServer(server: string, switchNow=false): Promise<void>{
- if(busy)return;
- busy=true;render();
- try{
-  installDashboardState(await saveServerPreference(selectedServerProvider,server));
-  if(worldLoaded) void refreshExitMap(false);
-  if(switchNow){
-   await switchDashboardServer(selectedServerProvider,server);
-   await refreshStatus({silent:true});
+async function chooseCountry(country: string): Promise<void> {
+  if (busy) return;
+  busy = true;
+  render();
+  try {
+    installDashboardState(await setProviderCountry(selectedServerProvider, country || null));
+    await refreshStatus({ silent: true });
+    announce(country ? `Country set to ${countryName(country)}` : 'Country set to automatic · any country');
+  } catch (error) {
+    announce(error instanceof Error ? error.message : 'Could not select country');
+  } finally {
+    busy = false;
+    render();
   }
-  const message=switchNow?'Server switch completed.':'Preference saved. Current connection unchanged.';
-  announce(message);document.querySelector('#server-dialog-feedback')!.textContent=message;
- }catch(error){
-  const message=error instanceof Error?error.message:'Could not select server';
-  announce(message);document.querySelector('#server-dialog-feedback')!.textContent=message;
- }finally{busy=false;render();if(serverDialog.open)updateServerInventory();}
+}
+
+function countryName(code: string): string {
+  try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; }
+  catch { return code; }
 }
 
 /** Desktop Home reports only values read from the engine configuration. */
@@ -660,202 +646,6 @@ function diagnosticsSettings(): string {
   return `<section class="page-section diagnostics-settings" aria-label="Diagnostics"><article class="panel"><div class="panel-heading"><div><span class="label">Diagnostics</span><h2>Recent dashboard events</h2></div><button type="button" class="quiet" data-action="export-logs">Export</button></div><ul class="logs">${logs}</ul></article>${isTauri() ? '' : `<article class="panel danger-zone"><div><h2>Reset local prototype</h2><p class="muted">Remove saved profiles, themes, and settings from this browser only.</p></div>${button('Reset demo data', 'reset-data', 'quiet danger-text')}</article>`}</section>`;
 }
 
-/* ---------- World map: pick a country from installed exits ---------- */
-const regionNames: Intl.DisplayNames | null = (() => {
-  try {
-    return typeof Intl !== 'undefined' && 'DisplayNames' in Intl
-      ? new Intl.DisplayNames(['en'], { type: 'region' })
-      : null;
-  } catch { return null; }
-})();
-
-function countryName(code: string): string {
-  return exitMap?.countries.find(item => item.code === code)?.name
-    ?? regionNames?.of(code) ?? code;
-}
-
-function countryFlag(code: string): string {
-  if (!/^[A-Z]{2}$/.test(code)) return '';
-  return String.fromCodePoint(...[...code].map(character => 0x1F1E6 + character.charCodeAt(0) - 65));
-}
-
-async function refreshExitMap(showLoading = true): Promise<void> {
-  if (!isTauri() || worldLoading) return;
-  worldLoading = true;
-  worldCheckedAt = Date.now();
-  worldError = null;
-  if (showLoading && page === 'World' && !worldLoaded) render();
-  try {
-    exitMap = await getExitMap();
-    worldLoaded = true;
-    if (worldCardCountry && !WORLD_PATHS[worldCardCountry]
-      && !exitMap.countries.some(item => item.code === worldCardCountry)) {
-      worldCardCountry = null;
-      worldCardSticky = false;
-    }
-  } catch (error) {
-    worldError = error instanceof Error ? error.message
-      : typeof error === 'string' ? error : 'Could not read the exit map';
-  } finally {
-    worldLoading = false;
-    if (page === 'World') render();
-  }
-}
-
-async function changeProviderCountry(providerId: string, country: string | null): Promise<void> {
-  if (busy) return;
-  busy = true;
-  hideWorldCard(true);
-  render();
-  try {
-    installDashboardState(await setProviderCountry(providerId, country));
-    await refreshStatus({ silent: true });
-    announce(country ? `Country pin set to ${countryName(country)}` : 'Country pin cleared · any country');
-  } catch (error) {
-    showActionError(error instanceof Error ? error.message
-      : typeof error === 'string' ? error : 'Could not change the provider country');
-  } finally {
-    busy = false;
-    await refreshExitMap(false);
-    render();
-  }
-}
-
-function worldProvidersFor(code: string): Provider[] {
-  const info = exitMap?.countries.find(item => item.code === code);
-  if (!info) return [];
-  return snapshot.providers.filter(provider => provider.capabilities?.countrySelection && info.providers.includes(provider.id));
-}
-
-function worldCardPosition(code: string): { left: string; top: string } {
-  const info = exitMap?.countries.find(item => item.code === code);
-  if (!info) return { left: '50%', top: '50%' };
-  const left = Math.min(82, Math.max(18, ((info.lon + 180) / 360) * 100));
-  const top = Math.min(84, Math.max(26, ((83 - info.lat) / 141) * 100));
-  return { left: `${left.toFixed(2)}%`, top: `${top.toFixed(2)}%` };
-}
-
-function worldCountryCard(code: string): string {
-  const info = exitMap?.countries.find(item => item.code === code);
-  if (!info) return '';
-  const providers = worldProvidersFor(code);
-  const facts = [`${info.serverCount} exit${info.serverCount === 1 ? '' : 's'}`];
-  if (info.healthy) facts.push(`${info.healthy} healthy`);
-  if (info.cooled) facts.push(`${info.cooled} cooling`);
-  if (info.blocked) facts.push(`${info.blocked} blocked`);
-  facts.push(info.bestLatencyMs === null ? 'no latency sample' : `${info.bestLatencyMs} ms`);
-  const actions = providers.length
-    ? providers.map(provider => {
-      const pinned = provider.preferredCountry === code;
-      const active = provider.serverCountries?.[provider.server] === code;
-      if (pinned && active) {
-        return `<button type="button" class="quiet" data-action="world-auto" data-provider="${esc(provider.id)}" ${busy ? 'disabled' : ''}>Connected · use Automatic</button>`;
-      }
-      return `<button type="button" class="primary" data-action="world-connect" data-provider="${esc(provider.id)}" data-country="${code}" ${busy ? 'disabled' : ''}>Connect via ${esc(provider.name)}</button>`;
-    }).join('')
-    : '<span class="muted">No WireGuard provider offers these exits.</span>';
-  return `<div class="world-card-head"><span class="world-card-flag" aria-hidden="true">${info.flag || countryFlag(code)}</span><strong>${esc(countryName(code))}</strong>${info.pinned ? '<span class="badge">Pinned</span>' : ''}</div>
-    <p class="world-card-stats">${esc(facts.join(' · '))}</p>
-    <div class="world-card-actions">${actions}</div>`;
-}
-
-function showWorldCard(code: string, sticky = false): void {
-  const card = main.querySelector<HTMLElement>('.world-map-wrap .world-card');
-  if (!card || !exitMap?.countries.some(item => item.code === code)) return;
-  worldCardCountry = code;
-  worldCardSticky = sticky;
-  card.innerHTML = worldCountryCard(code);
-  const position = worldCardPosition(code);
-  card.style.left = position.left;
-  card.style.top = position.top;
-  card.hidden = false;
-}
-
-function hideWorldCard(force = false): void {
-  if (worldCardSticky && !force) return;
-  worldCardCountry = null;
-  worldCardSticky = false;
-  const card = main.querySelector<HTMLElement>('.world-map-wrap .world-card');
-  if (card) { card.hidden = true; card.innerHTML = ''; }
-}
-
-async function activateWorldCountry(code: string): Promise<void> {
-  hideWorldCard(true);
-  const info = exitMap?.countries.find(item => item.code === code);
-  const name = countryName(code);
-  if (!info) { announce(`${name}: no installed exits`); return; }
-  const providers = worldProvidersFor(code);
-  if (!providers.length) { announce(`${name}: no WireGuard provider offers these exits`); return; }
-  if (providers.length > 1) {
-    showWorldCard(code, true);
-    main.querySelector<HTMLElement>('.world-map-wrap .world-card button')?.focus();
-    return;
-  }
-  const provider = providers[0];
-  if (provider.preferredCountry === code && provider.serverCountries?.[provider.server] === code) {
-    announce(`Already connected via ${name}`);
-    return;
-  }
-  await changeProviderCountry(provider.id, code);
-}
-
-function worldPinBar(): string {
-  const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
-  if (!selectable.length) return '';
-  const chips = selectable.map(provider => {
-    const pin = provider.preferredCountry ?? null;
-    const fallback = exitMap?.providers.find(item => item.id === provider.id)?.fallback;
-    return `<span class="world-pin-chip">
-      <span class="muted">${esc(provider.name)}</span>
-      <strong>${pin ? `${countryFlag(pin)} ${esc(countryName(pin))}` : 'Automatic'}</strong>
-      ${fallback ? '<em>no matching exit</em>' : ''}
-      ${pin ? `<button type="button" class="quiet" data-action="world-auto" data-provider="${esc(provider.id)}" ${busy ? 'disabled' : ''}>Clear</button>` : ''}
-    </span>`;
-  }).join('');
-  return `<div class="world-pin-bar" aria-label="Provider country pins">${chips}</div>`;
-}
-
-function worldPage(): string {
-  const exitByCode = new Map((exitMap?.countries ?? []).map(item => [item.code, item]));
-  const refresh = isTauri()
-    ? button(worldLoading ? 'Refreshing…' : 'Refresh map', 'world-refresh', 'quiet', worldLoading ? 'disabled' : '')
-    : '';
-  const paths = Object.entries(WORLD_PATHS).map(([code, path]) => {
-    const info = exitByCode.get(code);
-    const classes = ['world-country'];
-    if (info) classes.push('has-exits');
-    if (info?.pinned) classes.push('pinned');
-    if (info?.active) classes.push('active');
-    const label = `${countryName(code)}${info ? `, ${info.serverCount} installed exit${info.serverCount === 1 ? '' : 's'}` : ', no installed exits'}`;
-    return `<path class="${classes.join(' ')}" d="${path}" data-action="pick-country" data-country="${code}" role="button" tabindex="${info ? '0' : '-1'}" aria-label="${esc(label)}"><title>${esc(label)}</title></path>`;
-  }).join('');
-  const note = !isTauri()
-    ? `<p class="field-note" role="status">The map reads installed exits in the desktop app. This browser preview cannot change a provider.</p>`
-    : worldError
-      ? `<p class="field-note" role="alert">${esc(worldError)}</p>`
-      : worldLoading && !worldLoaded
-        ? `<p class="field-note" role="status">Reading installed exits…</p>`
-        : '';
-  const count = exitMap ? `${exitMap.countries.length} ${exitMap.countries.length === 1 ? 'country' : 'countries'} with exits` : 'Exit map';
-  const open = worldCardSticky && worldCardCountry ? worldCardCountry : null;
-  const card = open
-    ? `<div class="world-card" aria-live="polite" style="left:${worldCardPosition(open).left};top:${worldCardPosition(open).top}">${worldCountryCard(open)}</div>`
-    : '<div class="world-card" aria-live="polite" hidden></div>';
-  return `<section class="page-section world-page">
-    <div class="section-heading"><div><h1 tabindex="-1">World</h1><p class="lead">Hover a country to see its installed exits. Click to connect through it.</p></div><div class="section-actions">${refresh}</div></div>
-    ${note}
-    <article class="panel world-map-panel">
-      <div class="panel-heading"><div><span class="label">Exit map</span><h2>Installed exits by country</h2></div><span class="badge">${esc(count)}</span></div>
-      ${worldPinBar()}
-      <div class="world-map-wrap">
-        <svg class="world-map" viewBox="${WORLD_VIEWBOX}" role="group" aria-label="World map of installed exits"><g fill-rule="evenodd">${paths}</g></svg>
-        ${card}
-      </div>
-      <p class="world-legend"><span><i class="world-swatch has-exits"></i>Installed exits</span><span><i class="world-swatch pinned"></i>Pinned</span><span><i class="world-swatch active"></i>Active exit</span></p>
-    </article>
-  </section>`;
-}
-
 function render(options?: { background?: boolean }): void {
   document.querySelector('#prototype-badge')!.textContent = isTauri() ? 'Live controller' : 'Local prototype';
   document.querySelector<HTMLButtonElement>('#preview')!.hidden = isTauri();
@@ -884,7 +674,7 @@ function render(options?: { background?: boolean }): void {
   const editing = options?.background && (focused || draft || main.querySelector('[data-network-draft="true"]') !== null
     || main.querySelector('[aria-expanded="true"][aria-haspopup="listbox"]') !== null);
   if (!editing) {
-    const markup = page === 'Home' ? homePage() : page === 'World' ? worldPage() : page === 'Profiles' ? profilesPage() : page === 'Providers' ? providersPage() : page === 'Connectivity' ? connectivityPage() : page === 'Settings' ? settingsPage() + diagnosticsSettings() : appearancePage();
+    const markup = page === 'Home' ? homePage() : page === 'Profiles' ? profilesPage() : page === 'Providers' ? providersPage() : page === 'Connectivity' ? connectivityPage() : page === 'Settings' ? settingsPage() + diagnosticsSettings() : appearancePage();
     if (!options?.background || markup !== renderedPageMarkup) {
       const scrollTop = main.scrollTop;
       const scrollLeft = main.scrollLeft;
@@ -984,7 +774,6 @@ async function refreshStatusOnce(options?: { silent?: boolean; poll?: boolean })
     else if (Date.now() - engineConfigCheckedAt >= ENGINE_CONFIG_REFRESH_MS) await refreshEngineConfig();
   }
   render({ background: options?.poll });
-  if (page === 'World' && isTauri() && Date.now() - worldCheckedAt >= 15000) void refreshExitMap(false);
   if (!options?.poll || previousState !== previewState) announce(copy[previewState][0]);
 }
 
@@ -1003,7 +792,7 @@ async function refreshEngineData(): Promise<void> {
   await refreshEngineConfig();
   try { routingState = await getRouting(); } catch { /* keep the last good read */ }
 }
-function navigate(focus: boolean): void { const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'World' && isTauri()) void refreshExitMap(!worldLoaded); }
+function navigate(focus: boolean): void { const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); }
 function formInput(form: HTMLFormElement, name: string): string { return (new FormData(form).get(name) as string | null ?? '').trim(); }
 function readProfileDraft(form: HTMLFormElement): Omit<Profile, 'id' | 'updatedAt'> {
   if (form.hasAttribute('data-route-rules')) {
@@ -1258,16 +1047,6 @@ app.addEventListener('click', event => {
     if (isTauri()) void chooseDashboardProvider(target.dataset.provider);
     else void perform(() => controller.setProvider(target.dataset.provider!));
   }
-  else if (action === 'manage-servers') {
-    serverDialogOpener=target;document.querySelector<HTMLInputElement>('#server-search')!.value='';updateServerInventory();serverDialog.showModal();document.querySelector<HTMLInputElement>('#server-search')!.focus();
-  }
-  else if (action === 'close-servers') serverDialog.close();
-  else if (action === 'prefer-server' && target.dataset.server) void chooseServer(target.dataset.server);
-  else if (action === 'pick-country' && target.dataset.country) void activateWorldCountry(target.dataset.country);
-  else if (action === 'world-refresh') void refreshExitMap();
-  else if (action === 'world-auto' && target.dataset.provider) void changeProviderCountry(target.dataset.provider, null);
-  else if (action === 'world-connect' && target.dataset.provider && target.dataset.country) void changeProviderCountry(target.dataset.provider, target.dataset.country!);
-  else if (action === 'switch-server') void chooseServer(document.querySelector<HTMLSelectElement>('#preferred-server')!.value,true);
   else if (action === 'refresh-health') void perform(() => controller.refreshHealth());
   else if (action === 'network-check' || action === 'network-reconnect' || action === 'network-disconnect') void networkAction(action);
   else if (action === 'network-auto') void networkAuto(target.dataset.networkState === 'on');
@@ -1285,44 +1064,8 @@ app.addEventListener('click', event => {
   else if (action === 'export-logs') { download('proxy-router-logs.json', JSON.stringify({ exportedAt: new Date().toISOString(), logs: snapshot.logs }, null, 2)); announce('Log export ready'); }
   else if (action === 'reset-data' && !isTauri()) void confirmAction('Reset local prototype?', 'This removes profiles and settings saved in this browser. This action cannot be undone.', 'Reset').then(confirmed => { if (confirmed) { snapshot = controller.reset(); previewState = snapshot.connection; render(); announce('Demo data reset'); } });
 });
-app.addEventListener('pointerover', event => {
-  if (worldCardSticky) return;
-  const path = (event.target as Element).closest?.<SVGPathElement>('.world-map path[data-country]');
-  const code = path?.dataset.country;
-  if (!code) return;
-  if (exitMap?.countries.some(item => item.code === code)) showWorldCard(code);
-  else hideWorldCard();
-});
-app.addEventListener('pointerout', event => {
-  const wrap = (event.target as Element).closest?.('.world-map-wrap');
-  if (!wrap) return;
-  const next = event.relatedTarget as Node | null;
-  if (next && wrap.contains(next)) return;
-  hideWorldCard();
-});
-app.addEventListener('focusin', event => {
-  if (worldCardSticky) return;
-  const path = (event.target as Element).closest?.<SVGPathElement>('.world-map path[data-country]');
-  if (path?.dataset.country) showWorldCard(path.dataset.country);
-});
-app.addEventListener('focusout', event => {
-  const wrap = (event.target as Element).closest?.('.world-map-wrap');
-  if (!wrap) return;
-  const next = event.relatedTarget as Node | null;
-  if (next && wrap.contains(next)) return;
-  hideWorldCard();
-});
 app.addEventListener('keydown', event => {
   const element = event.target as HTMLElement;
-  const countryButton = element.closest?.<SVGElement>('[data-action="pick-country"]');
-  if (countryButton && (event.key === 'Enter' || event.key === ' ')) {
-    event.preventDefault();
-    const code = countryButton.getAttribute('data-country');
-    if (!code) return;
-    void activateWorldCountry(code);
-    main.querySelector<SVGElement>(`[data-action="pick-country"][data-country="${code}"]`)?.focus();
-    return;
-  }
   const trigger = profileMenuTriggerFor(element) ?? element.closest<HTMLElement>('[data-profile-picker]')?.querySelector<HTMLElement>('[data-profile-trigger]');
   if (!trigger) return;
   const menuId = trigger.getAttribute('aria-controls');
@@ -1392,7 +1135,7 @@ app.addEventListener('change', event => {
     if (exitNode) exitNode.required = kind === 'tailscale';
   }
   else if (target.id==='server-provider') {selectedServerProvider=target.value;render();}
-  else if (target.id==='preferred-server') void chooseServer(target.value);
+  else if (target.id==='preferred-country') void chooseCountry(target.value);
   else if (target.dataset.serverProvider) void perform(() => controller.setServer(target.dataset.serverProvider!, target.value));
   else if (target.hasAttribute('data-theme-scheme')) void perform(() => controller.updateTheme({ scheme: target.value as Scheme }));
   else if (target.hasAttribute('data-theme-accent')) void perform(() => controller.updateTheme({ accent: target.value as Accent }));
@@ -1415,7 +1158,6 @@ app.addEventListener('input', event => {
     providerDialog.querySelector<HTMLElement>('[data-pool-empty]')!.hidden = rows.some(row => !row.hidden);
     return;
   }
-  if(target.id==='server-search'){updateServerInventory();return;}
   if (target.hasAttribute('data-setting-number') && Number.isFinite(Number(target.value))) {
     const key = target.dataset.settingNumber as 'proxyPort'; void perform(() => controller.updateSettings({ [key]: Number(target.value) }));
   }

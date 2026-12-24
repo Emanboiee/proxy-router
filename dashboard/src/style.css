@@ -44,8 +44,6 @@ nav a { display: flex; align-items: center; padding: var(--space-2) var(--space-
 nav a.current { background: var(--raised); color: var(--ink); box-shadow: inset 3px 0 var(--accent); }
 #app[data-page] nav a { background: transparent; color: var(--muted); box-shadow: none; }
 #app[data-page="home"] nav a[href="#home"],
-#app[data-page="world"] nav a[href="#world"],
-#app[data-page="world"] nav a[href="#world"],
 #app[data-page="profiles"] nav a[href="#profiles"],
 #app[data-page="providers"] nav a[href="#providers"],
 #app[data-page="connectivity"] nav a[href="#connectivity"],
@@ -671,40 +669,6 @@ button.primary:active,
 .server-inventory-scroll th,.server-inventory-scroll td{padding:var(--s3);text-align:left;border-bottom:var(--border)}
 .server-inventory-scroll th{position:sticky;top:0;background:var(--surface);z-index:1}
 @media(max-width:650px){.server-preference-row{flex-wrap:wrap}.server-preference-row select{flex-basis:100%}.server-preference-row button{width:100%}}
-
-/* World map country selector */
-.world-page { max-width: min(100%, 68rem); }
-.world-map-panel { padding: var(--s5); }
-.world-pin-bar { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0 0 var(--s3); }
-.world-pin-chip { display: inline-flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s2) var(--s1) var(--s3); border: var(--border); border-radius: 999px; background: var(--canvas); font-size: var(--text-sm); }
-.world-pin-chip strong { font-weight: 550; }
-.world-pin-chip em { color: var(--muted); font-style: normal; font-size: var(--text-xs); }
-.world-pin-chip button { min-height: 1.6rem; padding: 0 var(--s2); border-radius: 999px; font-size: var(--text-xs); }
-.world-map-wrap { position: relative; width: 100%; }
-.world-map { display: block; width: 100%; height: auto; aspect-ratio: 360 / 141; border: var(--border); border-radius: var(--radius); background: radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--raised) 60%, transparent), transparent 70%); }
-.world-map path { fill: color-mix(in srgb, var(--muted) 22%, var(--raised)); stroke: var(--surface); stroke-width: .25; vector-effect: non-scaling-stroke; cursor: pointer; transition: fill var(--duration) var(--ease), stroke var(--duration) var(--ease); }
-.world-map path.has-exits { fill: color-mix(in srgb, var(--accent) 45%, var(--raised)); stroke: color-mix(in srgb, var(--surface) 70%, transparent); }
-.world-map path.pinned { fill: color-mix(in srgb, var(--accent) 72%, var(--raised)); }
-.world-map path.active { fill: var(--success); }
-.world-map path:hover { fill: color-mix(in srgb, var(--accent) 70%, var(--ink)); stroke: var(--ink); stroke-width: .5; }
-.world-map path:focus-visible { outline: none; stroke: var(--focus); stroke-width: 1.6; }
-.world-card { position: absolute; z-index: 6; transform: translate(-50%, calc(-100% - .6rem)); width: max-content; min-width: 12rem; max-width: 17rem; padding: var(--s3); border: var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: 0 14px 34px rgb(0 0 0 / .3); }
-.world-card[hidden] { display: none; }
-.world-card::after { content: ''; position: absolute; left: 50%; bottom: -5px; width: 8px; height: 8px; transform: translateX(-50%) rotate(45deg); background: var(--surface); border-right: var(--border); border-bottom: var(--border); }
-.world-card-head { display: flex; align-items: center; gap: var(--s2); }
-.world-card-flag { font-size: 1.1rem; line-height: 1; }
-.world-card-stats { margin: var(--s2) 0 var(--s3); color: var(--muted); font-size: var(--text-sm); }
-.world-card-actions { display: grid; gap: var(--s2); }
-.world-card-actions button { width: 100%; }
-.world-legend { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-3) 0 0; color: var(--muted); font-size: var(--text-sm); }
-.world-swatch { display: inline-block; width: .75rem; height: .75rem; margin-right: var(--s2); border-radius: 2px; vertical-align: -1px; border: var(--border); background: color-mix(in srgb, var(--muted) 22%, var(--raised)); }
-.world-swatch.has-exits { background: color-mix(in srgb, var(--accent) 45%, var(--raised)); }
-.world-swatch.pinned { background: color-mix(in srgb, var(--accent) 72%, var(--raised)); }
-.world-swatch.active { background: var(--success); }
-@media (max-width: 700px) {
-  .world-card { left: 50% !important; top: calc(100% + .5rem) !important; transform: translateX(-50%); width: calc(100% - 1rem); min-width: 0; max-width: none; }
-  .world-card::after { display: none; }
-}
 
 /* Mixed presets keep each route's connection visible without flattening rules. */
 .preset-route-scroll { overflow-x: auto; }

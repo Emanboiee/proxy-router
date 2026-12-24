@@ -5,6 +5,17 @@ function esc(value: string): string {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]!));
 }
 
+function countryName(code: string): string {
+  try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; }
+  catch { return code; }
+}
+
+function countryFlag(code: string): string {
+  return /^[A-Z]{2}$/.test(code)
+    ? String.fromCodePoint(...[...code].map(character => 0x1F1E6 + character.charCodeAt(0) - 65))
+    : '';
+}
+
 export function connectionControls(providers: Provider[], selected: string, busy: boolean, connected: boolean): string {
   const provider = providers.find(item => item.id === selected);
   if (!provider) return '';
@@ -15,19 +26,19 @@ export function connectionControls(providers: Provider[], selected: string, busy
       ${providers.map(item => `<option value="${esc(item.id)}" ${item.id === selected ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
     </select>` : '';
   let controls: string;
-  if (provider.capabilities?.serverSelection) {
+  if (provider.capabilities?.countrySelection) {
+    const current = provider.preferredCountry ?? '';
+    const countries = Array.from(new Set(Object.values(provider.serverCountries ?? {}))).sort((a, b) => countryName(a).localeCompare(countryName(b)));
+    const options = [
+      `<option value="">Automatic · router chooses</option>`,
+      ...countries.map(code => `<option value="${esc(code)}" ${code === current ? 'selected' : ''}>${countryFlag(code)} ${esc(countryName(code))} (${esc(code)})</option>`),
+    ].join('');
     controls = `
-      <label for="preferred-server">Preferred server</label>
+      <label for="preferred-country">Country</label>
       <div class="server-preference-row">
-        <select id="preferred-server" ${disabled}>
-          <option value="">Automatic · router chooses</option>
-          ${provider.servers.map(server => `<option value="${esc(server)}" ${server === provider.preferredServer ? 'selected' : ''}>${esc(server)}</option>`).join('')}
-        </select>
-        <button type="button" data-action="switch-server" ${busy || !connected ? 'disabled' : ''}>Switch now</button>
+        <select id="preferred-country" ${disabled}>${options}</select>
       </div>
-      <p class="muted server-hint">Saving keeps the current connection. Switch now applies the choice; automatic recovery can choose another server.</p>
-      ${provider.capabilities?.countrySelection ? `<p class="muted server-hint">Country pin: ${provider.preferredCountry ? esc(provider.preferredCountry) : 'Automatic · any country'}. <a class="text-link" href="#world">Choose on the world map →</a></p>` : ''}
-      <button type="button" class="text-link" data-action="manage-servers" ${disabled}>Browse ${provider.servers.length} installed servers →</button>`;
+      <p class="muted server-hint">Picking a country pins this provider to its installed exits. Saving keeps the current connection; automatic recovery can move to another exit in that country. Automatic allows every installed country.</p>`;
   } else {
     const hint = provider.capabilities?.reconnect
       ? 'This connection chooses its endpoint automatically.'
@@ -35,18 +46,4 @@ export function connectionControls(providers: Provider[], selected: string, busy
     controls = `<p class="muted server-hint">${hint}</p>`;
   }
   return `<div class="home-server-controls">${selector}<p class="server-current">${esc(provider.name)} · Current: ${esc(provider.server || 'Unknown')}</p>${controls}</div>`;
-}
-
-export function serverInventory(provider: Provider, query: string): string {
-  const rows = provider.servers.filter(server => server.toLowerCase().includes(query.trim().toLowerCase()));
-  const content = rows.map(server => `<tr>
-    <td>${esc(server)}</td><td>${provider.server === server ? 'Current' : '—'}</td>
-    <td><button type="button" data-action="prefer-server" data-server="${esc(server)}">${provider.preferredServer === server ? 'Preferred' : 'Prefer'}</button></td>
-  </tr>`).join('');
-  const empty = rows.length ? '' : '<p>No matching servers. Clear the search to see all installed servers.</p>';
-  return `<p class="muted">${rows.length} of ${provider.servers.length} installed servers. Health is not measured by this list.</p>
-    <div class="server-inventory-scroll" tabindex="0" role="region" aria-label="Installed servers">
-      <table><thead><tr><th scope="col">Server</th><th scope="col">Selection</th><th scope="col">Preference</th></tr></thead>
-      <tbody>${content}</tbody></table>${empty}
-    </div>`;
 }
