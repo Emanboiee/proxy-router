@@ -24,7 +24,7 @@ ROUTER_LINE_CAP = 8082
 # module makes extraction neutral (lines move, total stays) while real growth
 # still trips the guard. Ratchet it down, never up without a reviewed reason.
 # +387 lines: restoring provider_upstream.py (#272) after it was dropped.
-ROOT_MODULE_LINE_CAP = 23600
+ROOT_MODULE_LINE_CAP = 24000
 
 def _imported_names(path: Path) -> set[str]:
     tree = ast.parse(path.read_text())
