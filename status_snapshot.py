@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import domain_autodetect
+
 
 def network_generation(pid_file: Path, config_file: Path) -> dict:
     """Bind a probe to the local engine/config artifacts, without reading secrets."""
@@ -232,7 +234,6 @@ def _source_settings(router) -> dict:
 
 def _stale_learned_notes(router, host: str) -> list[str]:
     """Label learned state that matches ``host`` but is no longer applied."""
-    import domain_autodetect
     notes = []
     settings_by_source = _source_settings(router)
     now = int(time.time())
@@ -274,10 +275,8 @@ def explain_host(namespace: dict, host: str) -> int:
     direct-fallback caveat for ``host``. Attribution comes from
     model_relay.route_decision, the same function real traffic uses, so the
     diagnostic cannot disagree with the proxy about the winning route."""
-    import sys
-    from types import SimpleNamespace
-    router = SimpleNamespace(**namespace)
     from model_relay import route_decision
+    router = SimpleNamespace(**namespace)
     host = str(host or "").strip().lower().rstrip(".")
     if not host:
         print("usage: routes explain <hostname>", file=sys.stderr)
