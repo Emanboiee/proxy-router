@@ -19,7 +19,6 @@ import socket
 import subprocess
 import time
 from pathlib import Path
-import sys
 
 def probe_tcp(host: str, port: int, timeout: float) -> bool:
     """Default reachability probe: connect_ex on a raw socket.
@@ -307,42 +306,22 @@ class Upstreams:
         return {"attempted": True, "ok": bool(result.get("ok")),
                 "listening": self.listening(name)}
 
-    def ensure_all_logged(self, err=print) -> list[str]:
-        """Bulk helper: activate down upstreams, log each outcome, return recovered.
 
-        Opt-in for callers that want a sweep (tests, future maintenance hooks).
-        The engine does not call this on start; ``provider upstream --ensure``
-        is the operator-facing bring-up path.
-        """
-        recovered = []
-        for event in self.ensure_all():
-            if event["state"] == "activated":
-                recovered.append(event["provider"])
-                err(f"router: {event['provider']} upstream activated")
-            else:
-                err(f"router: {event['provider']} upstream still down after "
-                    f"activation: {event.get('detail') or 'unknown error'}")
-        return recovered
+def active_providers(providers: dict, *, is_proxy, active_fallback, upstream_of,
+                     upstreams: Upstreams) -> dict[str, tuple[str, int]]:
+    """Live proxy providers: parked fallbacks skipped, strict upstreams probed."""
+    live: dict[str, tuple[str, int]] = {}
+    for name in providers:
+        if not is_proxy(name) or active_fallback(name):
+            continue
+        try:
+            upstream = upstream_of(name)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        if not providers[name].get("upstream_required") or upstreams.listening(name):
+            live[name] = upstream
+    return live
 
-    def ensure_all(self) -> list[dict]:
-        """Bulk helper: activate every proxy provider whose upstream is down.
-
-        Returns one event per provider that came up or that was attempted.
-        Deliberately not automatic on engine start - bring-up stays opt-in.
-        """
-        events = []
-        for name in self._providers:
-            if not self._is_proxy(name) or self.listening(name):
-                continue
-            if self.argv(name, "activate") is None:
-                continue
-            result = self.activate(name)
-            if result.get("listening"):
-                events.append({"provider": name, "state": "activated"})
-            elif result.get("attempted"):
-                events.append({"provider": name, "state": "failed",
-                               "detail": result.get("error") or result.get("reason")})
-        return events
 
 
 def register_commands(sub) -> None:
@@ -415,26 +394,3 @@ def run_cli(args, upstreams, *, is_proxy, out=print, err=print) -> int:
         return 0 if all(r.get("listening") for r in reports.values()) else 1
     err("router: provider needs an action: activate | deactivate | upstream")
     return 2
-
-
-def reachable(name: str, providers: dict, root, write, upstream_of) -> bool:
-    """Probe one upstream with the caller's adapters, without router state."""
-    return Upstreams(
-        providers=providers, root=root, write=write, is_proxy=lambda n: n in providers,
-        upstream_of=upstream_of).listening(name)
-
-
-def fail(message: str) -> int:
-    """Shared error line for configuration failures."""
-    print(f"router: {message}", file=sys.stderr)
-    return 1
-
-
-def response_event_marker(root, provider: str) -> Path:
-    """Path for one provider's recorded response event."""
-    return Path(root) / "state" / "response-events" / f"{provider}.json"
-
-
-def proxy_profile_key(stem: str) -> Path:
-    """Synthetic egress key for a SOCKS5 provider health record."""
-    return Path(f"{stem}.conf")

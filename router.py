@@ -309,7 +309,8 @@ def proxy_upstream(name: str) -> tuple[str, int]:
 
 
 def proxy_profile_key(name: str) -> Path:
-    return provider_upstream.proxy_profile_key(_PROXY_PROFILE_STEM)
+    """Synthetic cooldown key for a SOCKS5 provider (no *.conf)."""
+    return Path(f"{_PROXY_PROFILE_STEM}.conf")
 
 
 def provider_has_valid_exit(name: str) -> bool:
@@ -327,22 +328,17 @@ def provider_has_valid_exit(name: str) -> bool:
     return any(_profile_error(profile) is None for profile in profiles)
 
 
+def proxy_upstreams() -> provider_upstream.Upstreams:
+    """Upstream lifecycle bound to this process's provider table and root."""
+    return provider_upstream.Upstreams(providers=_providers, root=ROOT, write=_atomic_write,
+                                       is_proxy=is_proxy_provider, upstream_of=proxy_upstream)
+
+
 def active_proxy_providers() -> dict[str, tuple[str, int]]:
-    """Validated, live proxy providers (strict upstreams must answer)."""
-    live: dict[str, tuple[str, int]] = {}
-    for name in _providers:
-        if not is_proxy_provider(name) or active_fallback(name):
-            continue
-        try:
-            upstream = proxy_upstream(name)
-        except ValueError as exc:
-            raise SystemExit(str(exc)) from exc
-        entry = _providers.get(name)
-        required = isinstance(entry, dict) and entry.get("upstream_required")
-        if not required or provider_upstream.reachable(
-                name, _providers, ROOT, _atomic_write, proxy_upstream):
-            live[name] = upstream
-    return live
+    """Live proxy providers (strict ``upstream_required`` lanes must answer)."""
+    return provider_upstream.active_providers(
+        _providers, is_proxy=is_proxy_provider, active_fallback=active_fallback,
+        upstream_of=proxy_upstream, upstreams=proxy_upstreams())
 
 
 def _tun_proxy_blockers(build_routes: list[dict], routing: dict,
@@ -373,7 +369,9 @@ def _tun_proxy_blockers(build_routes: list[dict], routing: dict,
     return blockers
 
 
-fail = provider_upstream.fail
+def fail(message: str) -> int:
+    print(f"router: {message}", file=sys.stderr)
+    return 1
 
 
 def current_mode() -> str:
@@ -1638,7 +1636,11 @@ def response_provider_for_host(host: str) -> str | None:
     from model_relay import route_provider
     return route_provider(globals(), host)
 
-_response_event_marker = lambda provider: provider_upstream.response_event_marker(ROOT, provider)
+
+def _response_event_marker(provider: str) -> Path:
+    return ROOT / "state" / "response-events" / f"{provider}.json"
+
+
 # Real-traffic stall reasons accepted by response-event --reason. These are
 # the failures small egress probes cannot see: an exit that answers probes
 # yet throttles long streams. Each flows through the error-policy table
@@ -7925,10 +7927,7 @@ def main() -> int:
             return providers_check(args.provider, as_json=args.json)
         parser.error("providers needs an action: check")
     if args.cmd == "provider":
-        return provider_upstream.run_cli(args, provider_upstream.Upstreams(
-            providers=_providers, root=ROOT, write=_atomic_write,
-            is_proxy=is_proxy_provider, upstream_of=proxy_upstream),
-            is_proxy=is_proxy_provider)
+        return provider_upstream.run_cli(args, proxy_upstreams(), is_proxy=is_proxy_provider)
     if args.cmd == "profile":
         if args.profile_action == "copy":
             return profile_copy(args.provider, args.sources)

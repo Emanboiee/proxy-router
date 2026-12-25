@@ -37,7 +37,7 @@ class Harness:
         ``comes_up_after_run`` models an upstream that is DOWN until activation
         actually works: the probe stays False while no command has run, then
         turns True once one returns 0. Without it the probe is a static flag,
-        so flipping ``listen`` before calling ``activate``/``ensure_all`` only
+        so flipping ``listen`` before calling ``activate`` only
         proves "already listening" and the command is never run.
         """
         self.tmp = tempfile.TemporaryDirectory()
@@ -269,33 +269,6 @@ class ListeningTests(unittest.TestCase):
             self.assertEqual((report["host"], report["port"]), ("127.0.0.1", 2181))
             self.assertTrue(report["listening"])
             self.assertFalse(h.upstreams.status("proton")["known"])
-        finally:
-            h.close()
-
-
-class EnsureAllTests(unittest.TestCase):
-    def test_activates_only_configured_down_providers(self):
-        providers = {
-            "cloudflare": dict(CFG["cloudflare"]),
-            "plain": {"socks5": {"host": "127.0.0.1", "port": 2182}},
-        }
-        h = Harness(providers, runner=FakeRunner(returncode=0), comes_up_after_run=True)
-        try:
-            events = h.upstreams.ensure_all()
-            self.assertEqual(events, [{"provider": "cloudflare", "state": "activated"}])
-            self.assertEqual(len(h.runner.calls), 1)
-        finally:
-            h.close()
-
-    def test_logged_variant_reports_failures(self):
-        cfg = {"cloudflare": dict(CFG["cloudflare"], activate_cooldown_seconds=0)}
-        h = Harness(cfg, runner=FakeRunner(returncode=1, stderr="off"))
-        try:
-            lines = []
-            recovered = h.upstreams.ensure_all_logged(lines.append)
-            self.assertEqual(recovered, [])
-            self.assertEqual(len(lines), 1)
-            self.assertIn("still down", lines[0])
         finally:
             h.close()
 
