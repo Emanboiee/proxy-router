@@ -581,7 +581,7 @@ html[data-layout="compact"][data-scheme="light"]:has(.polished-preview) {
 :root[data-layout="compact"] .topbar::after { display: none !important; }
 
 :root[data-layout="compact"] #app { display: flex; flex-direction: column; }
-:root[data-layout="compact"] .topbar { max-width: 420px; width: 100%; margin: 0 auto; }
+:root[data-layout="compact"] .topbar { max-width: 480px; width: 100%; margin: 0 auto; }
 :root[data-layout="compact"] .rail,
 :root[data-layout="compact"] footer,
 :root[data-layout="compact"] .console-title,
@@ -615,7 +615,7 @@ html[data-layout="compact"] { background: #000; }
 :root[data-layout="compact"] .nord-board { display: block; }
 :root[data-layout="compact"] .right-col { display: none; }
 
-:root[data-layout="compact"] .hero.nord-hero { height: auto; padding: 16px; gap: 12px; border: 1px solid #2a2a2c; background: #0c0c0d; width: min(100%, 420px); margin-inline: auto; }
+:root[data-layout="compact"] .hero.nord-hero { height: auto; padding: 16px; gap: 12px; border: 1px solid #2a2a2c; background: #0c0c0d; width: min(100%, 480px); margin-inline: auto; }
 :root[data-layout="compact"] .nord-hero-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 :root[data-layout="compact"] .nord-place { display: flex; align-items: center; gap: 12px; min-width: 0; }
 :root[data-layout="compact"] .nord-flag-lg { width: 48px; height: 48px; }

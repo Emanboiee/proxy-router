@@ -8,7 +8,7 @@ const presets = {
   sidebar: {width: 1440, height: 900},
   console: {width: 1440, height: 900},
   /** Compact default: just the country selector + Connect button. */
-  compact: {width: 380, height: 720},
+  compact: {width: 440, height: 820},
 };
 
 /** Work area and frame are physical pixels; preset content sizes are logical. */

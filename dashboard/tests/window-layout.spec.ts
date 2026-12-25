@@ -59,13 +59,13 @@ test('desktop startup and persisted preset changes resize the native window once
   });
   await page.goto('/#appearance');
   await expect.poll(() => page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes.length)).toBe(1);
-  expect(await page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes[0])).toMatchObject({size:{type:'Logical',width:380,height:720}});
+  expect(await page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes[0])).toMatchObject({size:{type:'Logical',width:440,height:820}});
   await page.locator('button[data-layout="vertical"]').click();
   await expect.poll(() => page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes.length)).toBe(2);
   expect(await page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes.at(-1))).toMatchObject({size:{type:'Logical',width:560,height:820}});
   await page.reload();
   await expect.poll(() => page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes.length)).toBe(1);
-  expect(await page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes[0])).toMatchObject({size:{type:'Logical',width:380,height:720}});
+  expect(await page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes[0])).toMatchObject({size:{type:'Logical',width:440,height:820}});
   await page.locator('button[data-layout="horizontal"]').click();
   await expect.poll(() => page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes.length)).toBe(2);
   expect(await page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes.at(-1))).toMatchObject({size:{type:'Logical',width:1440,height:900}});
