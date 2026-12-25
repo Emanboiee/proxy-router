@@ -464,14 +464,13 @@ def _atomic_write(path: Path, text: str, mode: int = 0o600) -> None:
     state.atomic_write(path, text, mode, on_commit=_hand_back_ownership)
 
 
-
 def _autodetect_route_sources(routes: list[dict], providers: dict,
                               sources: dict[str, dict]) -> dict[str, dict]:
     """Create bounded discovery sources for routes without explicit sources."""
     covered_routes = {
         settings.get("route_id")
         for settings in sources.values()
-        if isinstance(settings, dict)
+        if isinstance(settings, dict) and settings.get("supplemental") is not True
     }
     generated = dict(sources)
     for route in routes:
@@ -603,6 +602,7 @@ def _load_autodetect(data: dict, routes: list, providers: dict) -> dict:
             "roots": sorted(set(normalized_roots)),
             "ttl_seconds": ttl,
         }
+        if supplied.get("supplemental") is True: cleaned_source["supplemental"] = True
         if normalized_extra_roots:
             cleaned_source["extra_roots"] = sorted(set(normalized_extra_roots))
         cleaned_sources[source] = cleaned_source
@@ -5239,7 +5239,7 @@ def _degraded_lanes() -> list[str]:
     return lanes
 
 
-def _status_report(*, fast: bool = False) -> tuple[int, str]:
+def _status_report(*, fast: bool = False, fail_closed_unverified: bool = False) -> tuple[int, str]:
     """Single liveness check shared by `status` and `vpn status` (M13): both
     commands must report the same up/down state and exit code so automation
     cannot disagree with a human reading one or the other.
@@ -5259,6 +5259,13 @@ def _status_report(*, fast: bool = False) -> tuple[int, str]:
         return engine_mode_consistent(skip_helper=True) if fast else engine_mode_consistent()
 
     if mode == "tun":
+        # #285/#340: only the human CLI opts into fail_closed_unverified;
+        # --fast skips the privileged probe that proves running mode, so a
+        # proxy engine left up after a failed switch would look like up(tun).
+        if fast and fail_closed_unverified:
+            if _engine_alive():
+                return 1, "down (running engine mode unverified in fast status; run 'status' without --fast)"
+            return 1, "down (mode set to tun; run 'vpn on')"
         if _engine_alive() and _engine_mode_consistent():
             return 0, "up (tun)"
         if _engine_alive():
@@ -7437,6 +7444,8 @@ def main() -> int:
                          "help": "apply a preset by name (built-in or custom; bare --preset applies 'default')"}),
         (("--preset-list",), {"action": "store_true",
                               "help": "list available presets (built-in and custom)"}),
+        (("--preset-list-json",), {"action": "store_true",
+                                   "help": "list available presets as JSON (machine-readable)"}),
         (("--preset-add",), {"metavar": "NAME",
                              "help": "create a custom preset file under presets/"}),
         (("--provider",), {"metavar": "PROVIDER",
@@ -7639,6 +7648,8 @@ def main() -> int:
             forwarded += ["--preset", args.preset]
         if args.preset_list:
             forwarded.append("--preset-list")
+        if args.preset_list_json:
+            forwarded.append("--preset-list-json")
         if args.preset_add:
             forwarded += ["--preset-add", args.preset_add]
         if args.provider:
@@ -7829,7 +7840,7 @@ def main() -> int:
             data = status_json(fast=args.fast)
             print(json.dumps(data, indent=2, sort_keys=True))
             return 0 if data["up"] else 1
-        rc, line = _status_report()
+        rc, line = _status_report(fast=args.fast, fail_closed_unverified=args.fast)
         print(line)
         try:
             legacy = _legacy_launch_agents()
