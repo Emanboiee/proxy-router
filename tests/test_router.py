@@ -1524,6 +1524,21 @@ class ProbeEgressTests(unittest.TestCase):
         # the 429 error-policy exhaust path instead of mark_blocked
         self.assertIsNone(result["block_reason"])
 
+    def test_probe_carries_retry_after_header_verbatim(self):
+        fake = self._FakeResponse(b'{"error": {"type": "usage_limit_reached"}}', status=429)
+        fake.headers = {"Retry-After": "31036"}
+        result = router.probe_egress(port=2080, url="https://opencode.ai/zen/v1/models",
+                                     opener=lambda req, timeout: fake)
+        self.assertEqual(result["status"], 429)
+        self.assertEqual(result["error"], "rate-limit-429")
+        self.assertEqual(result["retry_after"], "31036")
+
+    def test_probe_without_retry_after_reports_none(self):
+        fake = self._FakeResponse(b"ok")
+        result = router.probe_egress(port=2080, url="https://example.com",
+                                     opener=lambda req, timeout: fake)
+        self.assertIsNone(result["retry_after"])
+
     def test_probe_network_error_redacts_urls(self):
         def failing_opener(req, timeout):
             raise urllib.error.URLError("boom https://secret.invalid/path")
@@ -2233,6 +2248,26 @@ class ProbeCurlTransportTests(unittest.TestCase):
         self.assertEqual(result["error"], "rate-limit-429")
         self.assertIsNone(result["block_reason"])
 
+    def test_curl_captures_retry_after_from_the_write_out_tail(self):
+        sep = router.egress.CURL_HEADER_SEP
+        stdout = f'{{"error":{{"type":"usage_limit_reached"}}}}\n429 0.987654{sep}31036'.encode()
+        with mock.patch.object(router.shutil, "which", return_value="/usr/bin/curl"), \
+                mock.patch.object(router.subprocess, "run",
+                                  return_value=self._run(stdout=stdout)):
+            result = router.probe_egress(port=2080, url="https://opencode.ai/zen/v1/models")
+        self.assertEqual(result["status"], 429)
+        self.assertEqual(result["retry_after"], "31036")
+
+    def test_old_curl_placeholder_is_never_read_as_a_deadline(self):
+        # curl only expands %header{...} from 8.3.0; older builds echo it.
+        sep = router.egress.CURL_HEADER_SEP
+        stdout = f'429 body\n429 0.500000{sep}%header{{retry-after}}'.encode()
+        with mock.patch.object(router.shutil, "which", return_value="/usr/bin/curl"), \
+                mock.patch.object(router.subprocess, "run",
+                                  return_value=self._run(stdout=stdout)):
+            result = router.probe_egress(port=2080, url="https://example.com/x")
+        self.assertIsNone(result["retry_after"])
+
     def test_urllib_path_used_when_curl_absent(self):
         def fail(request, timeout):
             raise urllib.error.URLError("boom")
@@ -2316,6 +2351,31 @@ class EgressLiveCheckTests(unittest.TestCase):
         self.assertTrue(record["exhausted"])
         self.assertTrue(router.is_cooled_down("proton", self.profile))
         self.assertFalse(router.egress_is_blocked("proton", self.profile))
+
+    def test_429_with_retry_after_extends_the_exhaust_marker(self):
+        reset_delta = 31036
+        now = int(time.time())
+        probe = {**self._probe(status=429, error="rate-limit-429"),
+                 "retry_after": str(reset_delta)}
+        with mock.patch.object(router, "_error_policy",
+                               {"429": {"action": "exhaust", "seconds": 900}}), \
+                mock.patch.object(router, "probe_egress", return_value=probe):
+            status, _record = router.check_egress_live("proton", self.profile)
+        self.assertEqual(status, "degraded")
+        self.assertTrue(router.egress_is_exhausted("proton", self.profile,
+                                                   now=now + reset_delta - 60))
+        self.assertFalse(router.egress_is_exhausted("proton", self.profile,
+                                                    now=now + reset_delta + 60))
+
+    def test_429_without_retry_after_keeps_the_policy_marker(self):
+        now = int(time.time())
+        with mock.patch.object(router, "_error_policy",
+                               {"429": {"action": "exhaust", "seconds": 900}}), \
+                mock.patch.object(router, "probe_egress", return_value=self._probe(
+                    status=429, error="rate-limit-429")):
+            router.check_egress_live("proton", self.profile)
+        self.assertTrue(router.egress_is_exhausted("proton", self.profile, now=now + 890))
+        self.assertFalse(router.egress_is_exhausted("proton", self.profile, now=now + 910))
 
     def test_transport_failure_with_direct_dns_failure_is_degraded(self):
         # A connection-level failure whose DNS probe also fails means the
@@ -3257,6 +3317,33 @@ class ErrorPolicyTests(unittest.TestCase):
         self.assertEqual(egress["exhausted_until"], record["exhausted_until"])
         # status --json echoes the effective policy per provider
         self.assertEqual(data["error_policy"]["proton"]["429"], {"action": "exhaust", "seconds": 900})
+
+    def test_rotate_deadline_extends_the_429_marker_beyond_policy(self):
+        router._error_policy = {"429": {"action": "exhaust", "seconds": 900}}
+        router.set_active("proton", self.profile)
+        reset = int(time.time()) + 31036
+        self.assertEqual(router.rotate("proton", reason="429", deadline=reset, probe=False), 0)
+        record = router.read_egress("proton", self.profile)
+        self.assertTrue(record["exhausted"])
+        self.assertTrue(router.egress_is_exhausted("proton", self.profile, now=reset - 60))
+        self.assertFalse(router.egress_is_exhausted("proton", self.profile, now=reset + 60))
+        self.assertGreaterEqual(self._cooldown_until(), reset - 1)
+
+    def test_rotate_without_a_deadline_keeps_the_policy_duration(self):
+        router._error_policy = {"429": {"action": "exhaust", "seconds": 900}}
+        router.set_active("proton", self.profile)
+        now = int(time.time())
+        self.assertEqual(router.rotate("proton", reason="429", probe=False), 0)
+        self.assertTrue(router.egress_is_exhausted("proton", self.profile, now=now + 890))
+        self.assertFalse(router.egress_is_exhausted("proton", self.profile, now=now + 910))
+
+    def test_rotate_deadline_never_shortens_the_policy_duration(self):
+        router._error_policy = {"429": {"action": "exhaust", "seconds": 900}}
+        router.set_active("proton", self.profile)
+        now = int(time.time())
+        self.assertEqual(router.rotate("proton", reason="429", probe=False,
+                                       deadline=now + 30), 0)
+        self.assertTrue(router.egress_is_exhausted("proton", self.profile, now=now + 890))
 
     def test_block_action_marks_blocked(self):
         router.set_active("proton", self.profile)

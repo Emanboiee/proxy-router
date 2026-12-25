@@ -30,11 +30,15 @@ def relay_path():
             attempts.append((self.path, self.rfile.read(int(self.headers['Content-Length'])),
                              self.headers.get('Authorization')))
             status = statuses.pop(0)
+            response = extra = None
             if isinstance(status, tuple):
-                status, response = status
-            else:
+                status, response, *rest = status
+                extra = rest[0] if rest else None
+            if response is None:
                 response = b'{"error":{"type":"RateLimitError"}}' if status == 429 else body
             self.send_response(status)
+            for key, value in (extra or {}).items():
+                self.send_header(key, value)
             self.send_header('Content-Type', 'text/event-stream' if status == 200 else 'application/json')
             self.send_header('Content-Length', str(len(response)))
             self.end_headers()
@@ -45,13 +49,15 @@ def relay_path():
             self.exit = 0
             self.switches = 0
             self.available = True
+            self.deadlines = []
 
         def snapshot(self):
             return self.exit
 
-        def recover(self, expected):
+        def recover(self, expected, deadline=None):
             assert expected == self.exit
             self.switches += 1
+            self.deadlines.append(deadline)
             if self.available:
                 self.exit += 1
             return self.available
@@ -122,6 +128,26 @@ def test_429s_rotate_and_replay_same_model_before_streaming(relay_path):
     assert recovery.switches == 2
     assert attempts[0] == attempts[1] == attempts[2]
     assert attempts[0][0] == '/zen/v1/chat/completions'
+
+
+def test_relay_429_threads_the_upstream_retry_after_into_recovery(relay_path):
+    """The relay observes the 429 first: the reset it names reaches recovery."""
+    request, statuses, _attempts, recovery, _body = relay_path
+    statuses.extend([(429, b'{"error":{"type":"RateLimitError"}}',
+                      {'Retry-After': '31036'}), 200])
+    request()
+    assert recovery.switches == 1
+    assert len(recovery.deadlines) == 1
+    assert abs(recovery.deadlines[0] - (time.time() + 31036)) <= 60
+
+
+def test_relay_429_without_a_retry_after_passes_no_deadline(relay_path):
+    """No header is not a deadline: recovery keeps the policy duration."""
+    request, statuses, _attempts, recovery, _body = relay_path
+    statuses.extend([429, 200])
+    request()
+    assert recovery.switches == 1
+    assert recovery.deadlines == [None]
 
 
 def test_exhaustion_exposes_final_429_and_bounds_retries(relay_path):
@@ -357,6 +383,34 @@ def test_router_cooldown_fallback_and_late_response_attribution(tmp_path, monkey
     assert recovery.snapshot()[1:] == ('warp-proxy', 'socks')
     assert not recovery.recover(recovery.snapshot())
     assert r.is_cooled_down('warp-proxy', r.proxy_profile_key('warp-proxy'))
+
+
+def test_recover_extends_the_429_marker_to_the_upstream_reset(tmp_path, monkeypatch):
+    """A fresh 429's Retry-After is threaded through rotate() into the marker."""
+    import datetime
+    r, paths = setup_router(tmp_path, monkeypatch)
+    r._error_policy = {"429": {"action": "exhaust", "seconds": 900}}
+    recovery = RouterRecovery(r, 'opencode.ai')
+    first = recovery.snapshot()
+    reset = int(time.time()) + 31036
+    assert recovery.recover(first, deadline=reset)
+    record = r.read_egress('proton', paths[0])
+    until = int(datetime.datetime.fromisoformat(record['exhausted_until']).timestamp())
+    assert abs(until - reset) <= 2
+    assert r.is_cooled_down('proton', paths[0])
+
+
+def test_recover_without_a_deadline_keeps_the_policy_cooldown(tmp_path, monkeypatch):
+    import datetime
+    r, paths = setup_router(tmp_path, monkeypatch)
+    r._error_policy = {"429": {"action": "exhaust", "seconds": 900}}
+    recovery = RouterRecovery(r, 'opencode.ai')
+    first = recovery.snapshot()
+    now = int(time.time())
+    assert recovery.recover(first)
+    record = r.read_egress('proton', paths[0])
+    until = int(datetime.datetime.fromisoformat(record['exhausted_until']).timestamp())
+    assert abs(until - (now + 900)) <= 5
 
 
 def test_routing_allow_list_controls_response_attribution(tmp_path, monkeypatch):
