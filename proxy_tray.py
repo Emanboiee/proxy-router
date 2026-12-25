@@ -740,6 +740,7 @@ def _dashboard_bundle_candidates(root: Path) -> list[Path]:
 
     layouts = (
         root / "dashboard" / "src-tauri",
+        root / "dashboard-ui" / "dashboard" / "src-tauri",
         root.parent / "proxy-router-ui" / "dashboard" / "src-tauri",
         Path(__file__).resolve().parent / "dashboard" / "src-tauri",
         Path.home() / "Applications",
