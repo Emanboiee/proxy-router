@@ -22,11 +22,8 @@ $Bin = Join-Path $Dest 'bin'
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 New-Item -ItemType Directory -Force -Path $Bin | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $Dest 'providers') | Out-Null
-foreach ($Name in @('examples', 'guides', 'rulesets')) {
-  New-Item -ItemType Directory -Force -Path (Join-Path $Dest $Name) | Out-Null
-}
 
-foreach ($Name in @('router.py', 'setup_tui.py', 'monitor.py', 'network_control.py', 'route_watcher.py', 'proxy_tray.py', 'autodetect_refresh.py', 'domain_autodetect.py', 'egress.py', 'state.py', 'singbox.py', 'engine.py', 'config_schema.py', 'worker_lock.py', 'providers_check.py', 'net_safety.py', 'model_relay.py', 'status_snapshot.py', 'dashboard_profile_manager.py', 'provider_lifecycle.py', 'provider_upstream.py', 'selective_tun.py')) {
+foreach ($Name in @('router.py', 'setup_tui.py', 'monitor.py', 'network_control.py', 'route_watcher.py', 'proxy_tray.py', 'autodetect_refresh.py', 'domain_autodetect.py', 'egress.py', 'state.py', 'singbox.py', 'engine.py', 'config_schema.py', 'worker_lock.py', 'providers_check.py', 'net_safety.py', 'model_relay.py', 'status_snapshot.py', 'dashboard_profile_manager.py', 'provider_lifecycle.py', 'provider_upstream.py', 'selective_tun.py', 'codex_gateway.mjs')) {
   Copy-Item (Join-Path $ScriptDir $Name) -Destination $Dest -Force
 }
 Copy-Item (Join-Path $ScriptDir 'router.example.json') -Destination $Dest -Force
@@ -38,8 +35,12 @@ Copy-Item (Join-Path $ScriptDir 'install.ps1') -Destination $Dest -Force
 # already present in the destination on an installer rerun.
 foreach ($Directory in @('examples', 'guides', 'presets', 'rulesets')) {
   $SourceDirectory = Join-Path $ScriptDir $Directory
-  $DestinationDirectory = Join-Path $Dest $Directory
   if (Test-Path -LiteralPath $SourceDirectory -PathType Container) {
+    # Create the destination here, not from a fixed list: any optional
+    # resource directory in the bundle must have somewhere to land, or the
+    # copy fails under $ErrorActionPreference = 'Stop'.
+    $DestinationDirectory = Join-Path $Dest $Directory
+    New-Item -ItemType Directory -Force -Path $DestinationDirectory | Out-Null
     Get-ChildItem -LiteralPath $SourceDirectory -Force | ForEach-Object {
       $Target = Join-Path $DestinationDirectory $_.Name
       if (-not (Test-Path -LiteralPath $Target)) {
@@ -176,9 +177,33 @@ foreach ($Name in @('sing-box.json.last-good', 'sing-box.pid')) {
   Set-PrivateAcl -Path (Join-Path $Dest $Name)
 }
 
+# TUN mode needs wintun.dll beside the sing-box.exe that will run.  Prefer the
+# bundled engine in $Bin, but a sing-box from PATH is valid too.
 $Wintun = Join-Path $Bin 'wintun.dll'
+$BundledWintun = Join-Path $ScriptDir 'bin\wintun.dll'
+if ((Test-Path -LiteralPath $BundledWintun) -and -not (Test-Path -LiteralPath $Wintun)) {
+  Copy-Item -LiteralPath $BundledWintun -Destination $Bin -Force
+}
+if (-not (Test-Path -LiteralPath (Join-Path $Bin 'sing-box.exe'))) {
+  $PathSingBox = Get-Command sing-box.exe -ErrorAction SilentlyContinue
+  if ($PathSingBox) {
+    $Wintun = Join-Path (Split-Path -Parent $PathSingBox.Source) 'wintun.dll'
+  }
+}
 if (-not (Test-Path -LiteralPath $Wintun)) {
-  Write-Warning "wintun.dll is not bundled. Proxy mode works, but Windows TUN mode requires wintun.dll beside sing-box.exe."
+  $Architecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+  $WintunArch = switch ($Architecture) {
+    'AMD64' { 'amd64' }
+    'ARM64' { 'arm64' }
+    default { 'x86' }
+  }
+  $WintunDir = Split-Path -Parent $Wintun
+  Write-Warning 'wintun.dll is not installed. Proxy mode works without it; TUN mode cannot start.'
+  Write-Warning "Download https://www.wintun.net/builds/wintun-0.14.1.zip and copy bin\$WintunArch\wintun.dll to $WintunDir."
+  Write-Warning "TUN mode also needs an elevated shell: & `"$Bin\proxy-router.cmd`" vpn on"
+}
+else {
+  Write-Host "Wintun component detected: $Wintun"
 }
 
 Write-Host ''

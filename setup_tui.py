@@ -38,6 +38,8 @@ import tempfile
 import textwrap
 from pathlib import Path
 
+from state import harden_private_permissions
+
 _PRESET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 # Resource-aware keepalive profiles. Explicit CLI overrides can tune any of
@@ -492,7 +494,7 @@ def import_profiles(source, destination, validator=None) -> dict:
             target.unlink(missing_ok=True)
             rejected_files.append({"name": name, "reason": f"copy failed: {exc}"})
             continue
-        os.chmod(target, 0o600)
+        harden_private_permissions(target, 0o600)
         files.append(target.name)
 
     return {

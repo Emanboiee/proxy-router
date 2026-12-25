@@ -2042,6 +2042,30 @@ class TrayOwnershipTests(unittest.TestCase):
             ):
                 self.assertEqual(tray._dashboard_bundle(Path(directory)), app)
 
+    def test_discovery_covers_dashboard_ui_checkout_layout(self):
+        # Issue #288: the checked-out app lives under dashboard-ui/, so the
+        # documented dashboard/ layout alone misses a real build.
+        candidates = tray._dashboard_bundle_candidates(self.root)
+        for profile in ("release", "debug"):
+            self.assertIn(
+                self.root / "dashboard-ui" / "dashboard" / "src-tauri" / "target"
+                / profile / "bundle" / "macos" / "Proxy Router.app",
+                candidates,
+            )
+        self.assertIn(
+            self.root / "dashboard" / "src-tauri" / "target" / "release"
+            / "bundle" / "macos" / "Proxy Router.app",
+            candidates,
+        )
+
+    def test_dashboard_override_stays_first_when_dashboard_ui_exists(self):
+        override = self.root / "Custom Dashboard.app"
+        with mock.patch.dict(
+            tray.os.environ, {"PROXY_ROUTER_DASHBOARD": str(override)}
+        ):
+            candidates = tray._dashboard_bundle_candidates(self.root)
+        self.assertEqual(candidates[0], override)
+
     def _write_owner(self, at, owner_root=None):
         self.owner_file.write_text(json.dumps({
             "pid": 4242,

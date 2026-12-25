@@ -19,6 +19,27 @@ log = logging.getLogger("proxy-router.model-relay")
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
                "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length"}
 MAX_BODY = 32 * 1024 * 1024
+PREAMBLE_LIMIT = 64 * 1024
+
+
+def read_prefix(response, limit=PREAMBLE_LIMIT):
+    """Read at most ``limit`` bytes, stopping at the first non-whitespace byte.
+
+    Only newly read bytes are inspected, so an upstream that trickles
+    whitespace cannot make the whole buffered prefix be rescanned on every
+    read (#307). The limit caps how much is ever buffered.
+    """
+    buffer = bytearray()
+    while len(buffer) < limit:
+        chunk = response.read1(limit - len(buffer))
+        if not chunk:
+            break
+        buffer.extend(chunk)
+        if chunk.strip():
+            return bytes(buffer)
+    if len(buffer) >= limit and not bytes(buffer).strip():
+        raise http.client.HTTPException("oversized response preamble")
+    return bytes(buffer)
 
 
 def route_provider(namespace: dict, host: str) -> str | None:
@@ -208,8 +229,12 @@ class UpstreamHeaderTimeout(TimeoutError):
 class ModelRelay(ThreadingHTTPServer):
     daemon_threads = True
 
+    TRANSPORT_BACKOFF_BASE = 0.25
+    TRANSPORT_BACKOFF_LIMIT = 4.0
+
     def __init__(self, address, upstream, proxy_port, recovery, *, max_retries=32,
-                 timeout=180, header_timeout=25, retry_window=180, free_models=()):
+                 timeout=180, header_timeout=25, retry_window=180, transport_retries=3,
+                 free_models=()):
         parsed = urlsplit(upstream)
         if (parsed.scheme != "https" or not parsed.hostname or parsed.username
                 or parsed.password or parsed.query or parsed.fragment):
@@ -218,14 +243,22 @@ class ModelRelay(ThreadingHTTPServer):
             raise ValueError("model relay must listen on 127.0.0.1")
         if not math.isfinite(header_timeout) or header_timeout <= 0:
             raise ValueError("header timeout must be finite and positive")
+        if not 0 <= transport_retries <= 16:
+            raise ValueError("transport retries must be between 0 and 16")
         self.upstream = parsed
         self.header_timeout = header_timeout
         self.proxy_port = proxy_port
         self.recovery = recovery
         self.max_retries, self.timeout, self.retry_window = max_retries, timeout, retry_window
+        self.transport_retries = transport_retries
         self.free_models = set(free_models)
         self.evidence = RelayEvidence()
         super().__init__(address, RelayHandler)
+
+    def transport_delay(self, attempt):
+        """Backoff before the next same-exit transport retry: 0.25s doubling to 4s."""
+        return min(self.TRANSPORT_BACKOFF_LIMIT,
+                   self.TRANSPORT_BACKOFF_BASE * (2 ** min(attempt, 4)))
 
     def open_upstream(self, method, path, body, headers, *, remaining=None):
         # Explicit CONNECT ignores ambient proxy/no_proxy settings. TLS verifies
@@ -380,19 +413,13 @@ class RelayHandler(BaseHTTPRequestHandler):
                     prefix = b""
                     failed_body = response.read(MAX_BODY + 1) if response.status == 429 else None
                     status = response.status
+                    json_error_body = False
                     if status == 200 and self.command == "POST":
                         # Some Zen rejections arrive as raw JSON under HTTP 200,
                         # even with an SSE content type. Inspect the first
                         # meaningful byte before committing headers; normal SSE
                         # stays live even when its first chunk is fragmented.
-                        prefix = response.read1(64 * 1024)
-                        while prefix and not prefix.strip():
-                            if len(prefix) >= 64 * 1024:
-                                raise http.client.HTTPException("oversized response preamble")
-                            chunk = response.read1(64 * 1024 - len(prefix))
-                            if not chunk:
-                                break
-                            prefix += chunk
+                        prefix = read_prefix(response)
                         if prefix.lstrip().startswith(b"{"):
                             prefix += response.read(MAX_BODY + 1 - len(prefix))
                             if len(prefix) > MAX_BODY:
@@ -405,6 +432,21 @@ class RelayHandler(BaseHTTPRequestHandler):
                             if kind == "FreeUsageLimitError" or free and kind == "RateLimitError":
                                 status, failed_body = 429, prefix
                                 prefix = b""
+                                json_error_body = True
+                    if status in (502, 503, 504) and self.command == "POST" and free:
+                        delay = server.transport_delay(transport_retries)
+                        if (transport_retries < server.transport_retries
+                                and time.monotonic() + delay < deadline
+                                and not self._client_disconnected()):
+                            # Same exit, bounded attempts with backoff: close the
+                            # rejected socket before sleeping so a permanently
+                            # failing upstream cannot hold it across the wait.
+                            response.close()
+                            conn.close()
+                            transport_retries += 1
+                            log.info("model upstream %d: transport retry %d", status, transport_retries)
+                            time.sleep(delay)
+                            continue
                     semantic_free = failed_body is not None and b"freeusagelimiterror" in failed_body.lower()
                     if status >= 400:
                         record("quota_unavailable" if status == 429 else "upstream_rejected",
@@ -423,9 +465,17 @@ class RelayHandler(BaseHTTPRequestHandler):
                     self.send_response(status)
                     blocked = HOP_HEADERS | {h.strip().lower() for h in response.getheader("Connection", "").split(",")}
                     for k, v in response.getheaders():
-                        if k.lower() not in blocked:
+                        if k.lower() not in blocked and not (json_error_body and k.lower() == "content-type"):
                             self.send_header(k, v)
+                    if json_error_body:
+                        # The body is the raw JSON error captured above, even
+                        # when the upstream labeled its 200 as SSE (#326).
+                        self.send_header("Content-Type", "application/json")
                     self.send_header("X-Proxy-Router-Retries", str(retries))
+                    if transport_retries:
+                        self.send_header("X-Proxy-Router-Transport-Retries", str(transport_retries))
+                        if status in (502, 503, 504):
+                            self.send_header("X-Proxy-Router-Retry-Exhausted", "transport")
                     self.send_header("Connection", "close")
                     self.end_headers()
                     headers_sent = True
@@ -437,7 +487,8 @@ class RelayHandler(BaseHTTPRequestHandler):
                             self.wfile.write(prefix)
                             self.wfile.flush()
                         # Once success/SSE headers are sent, never replay a partial
-                        # completion or tool call. Only rejected 429s are retryable.
+                        # completion or tool call. Only rejected 429s and pre-header
+                        # 5xx responses are retryable.
                         while chunk := response.read1(64 * 1024):
                             self.wfile.write(chunk)
                             self.wfile.flush()
@@ -470,7 +521,8 @@ def serve(router, args):
     with ModelRelay(("127.0.0.1", args.port), args.upstream, router._port, recovery,
                     max_retries=args.max_retries, free_models=args.free_model,
                     timeout=args.timeout, header_timeout=args.header_timeout,
-                    retry_window=args.retry_window) as server:
+                    retry_window=args.retry_window,
+                    transport_retries=args.transport_retries) as server:
         log.info("listening on 127.0.0.1:%d; upstream %s", args.port, host)
         try:
             server.serve_forever()
