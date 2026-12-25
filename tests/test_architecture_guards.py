@@ -23,10 +23,9 @@ ROUTER_LINE_CAP = 8082
 # move into a leaf and then grow there forever. One budget over every root
 # module makes extraction neutral (lines move, total stays) while real growth
 # still trips the guard. Ratchet it down, never up without a reviewed reason.
-# 22987: #183 adds route_decision attribution and explain rule-kind/stale-state
-# diagnostics to status_snapshot, domain_autodetect, and model_relay (+174 over main).
-ROOT_MODULE_LINE_CAP = 22987
-
+# +91 over 24000 (#272 provider_upstream restore + #183 route_decision/rule-kind
+# and stale-learned diagnostics in status_snapshot, domain_autodetect, model_relay).
+ROOT_MODULE_LINE_CAP = 24091
 
 def _imported_names(path: Path) -> set[str]:
     tree = ast.parse(path.read_text())

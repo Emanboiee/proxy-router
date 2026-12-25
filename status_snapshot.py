@@ -67,7 +67,7 @@ def build_status_snapshot(namespace: dict, *, fast: bool = False) -> dict:
             data["pid"] = int(router.PID_FILE.read_text().strip())
     except (ValueError, OSError):
         pass
-    data["providers"] = {name: router._provider_status(name) for name in router._providers}
+    data["providers"] = {name: router._provider_status(name, fast=fast) for name in router._providers}
     data["degraded_lanes"] = router._degraded_lanes()
     data["error_policy"] = {name: router.error_policy_for(name) for name in router._providers}
     data["routes"] = [{
@@ -132,9 +132,12 @@ def build_status_snapshot(namespace: dict, *, fast: bool = False) -> dict:
     return data
 
 
-def build_provider_status(namespace: dict, name: str) -> dict:
+def build_provider_status(namespace: dict, name: str, *, fast: bool = False) -> dict:
     """Machine-readable view of one provider: profiles, active, cooldowns,
-    last rotation, and persisted egress records."""
+    last rotation, and persisted egress records.
+
+    ``fast`` forwards to ``persisted_active`` so a status poll skips the
+    generated-config comparison (and its per-profile DNS lookups)."""
     router = SimpleNamespace(**namespace)
     proxy_backed = router.is_proxy_provider(name)
     profiles = [] if proxy_backed else [p.stem for p in router.provider_files(name)]
@@ -145,7 +148,7 @@ def build_provider_status(namespace: dict, name: str) -> dict:
     if proxy_backed:
         active_stem = router._PROXY_PROFILE_STEM
     else:
-        active_profile = router.persisted_active(name)
+        active_profile = router.persisted_active(name, fast=fast)
         active_stem = active_profile.stem if active_profile is not None else None
     entry = {"profiles": profiles, "active": active_stem}
     if proxy_backed:

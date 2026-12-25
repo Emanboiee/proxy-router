@@ -327,6 +327,34 @@ class ConfigValidationTests(unittest.TestCase):
         }))
         self.assertEqual(router.load_config(), 1)
 
+    def test_load_config_rejects_invalid_provider_upstream_keys(self):
+        # provider_key_error must run at load, or a bad activate/upstream_required
+        # is silently ignored until the provider CLI tries to use it.
+        for entry in (
+            {"directory": "providers/proton", "activate": "warp-cli connect"},
+            {"directory": "providers/proton", "deactivate": []},
+            {"directory": "providers/proton", "upstream_required": "yes"},
+            {"directory": "providers/proton", "activate_timeout_seconds": -1},
+        ):
+            with self.subTest(entry=entry):
+                router.CONFIG_FILE.write_text(json.dumps({
+                    "port": 2080, "providers": {"proton": entry}, "routes": [],
+                }))
+                self.assertEqual(router.load_config(), 1)
+
+    def test_load_config_accepts_valid_provider_upstream_keys(self):
+        router.CONFIG_FILE.write_text(json.dumps({
+            "port": 2080,
+            "providers": {"proton": {
+                "directory": "providers/proton",
+                "activate": ["warp-cli", "connect"],
+                "upstream_required": True,
+                "activate_cooldown_seconds": 60,
+            }},
+            "routes": [],
+        }))
+        self.assertEqual(router.load_config(), 0)
+
 
 class RotationTests(unittest.TestCase):
     def setUp(self):

@@ -107,7 +107,9 @@ def test_direct_rules_and_dns_preserve_route_precedence(controller, tmp_path):
     r.dns_server_for = lambda path: "1.1.1.1"
     assert r.activate_fallback("warp", target="direct") == 0
     config, _ = r.build_singbox_config()
-    assert config["route"]["rules"][0] == {"outbound": "direct", "domain_suffix": ["discord.com"]}
+    rules = [rule for rule in config["route"]["rules"]
+             if not any(str(tag).startswith("probe-") for tag in rule.get("inbound", []))]
+    assert rules[0] == {"outbound": "direct", "domain_suffix": ["discord.com"]}
     assert config["dns"]["rules"][0] == {"domain_suffix": ["discord.com"], "server": "dns-local"}
     assert config["route"]["final"] == "proton"
 
@@ -163,7 +165,7 @@ def test_watcher_can_request_primary_restore(tmp_path):
     runner = mock.Mock(return_value=mock.Mock(returncode=0, stderr="", stdout="restored"))
     route_watcher.restore_provider(tmp_path, "warp", "discord.com", runner=runner)
     assert runner.call_args.args[0][2:] == [
-        "failover", "warp", "restore", "--host", "discord.com"]
+        "failover", "warp", "restore", "--host", "discord.com", "--automatic"]
 
 
 @pytest.fixture
@@ -317,11 +319,11 @@ def test_confirmed_stall_provider_fallback_is_restorable(controller):
     r.engine_reload.reset_mock()
     r.probe_egress.return_value = {"status": 200}
     with mock.patch.object(r.time, "time", return_value=1000):
-        assert r.restore_fallback("warp", "discord.com", automatic=True) == 1
+        assert r.restore_fallback("warp", "discord.com") == 1
     # The SAME provider fallback is reinstated while one more win is pending.
     assert r.active_fallback("warp") == "proton"
     with mock.patch.object(r.time, "time", return_value=1060):
-        assert r.restore_fallback("warp", "discord.com", automatic=True) == 0
+        assert r.restore_fallback("warp", "discord.com") == 0
     assert r.active_fallback("warp") is None
 
 
@@ -330,7 +332,7 @@ def test_confirmed_stall_restore_reinstates_provider_on_failed_check(controller)
     assert r.activate_fallback("warp", target="proton", reason="confirmed-stall",
                                automatic=True) == 0
     r.probe_egress.return_value = {"status": None, "error": "timeout"}
-    assert r.restore_fallback("warp", "discord.com", automatic=True) == 1
+    assert r.restore_fallback("warp", "discord.com") == 1
     assert r.active_fallback("warp") == "proton"
     marker = r.ROOT / "state" / "recovery" / "warp-restore.json"
     assert json.loads(marker.read_text())["successes"] == 0
