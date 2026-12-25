@@ -23,7 +23,9 @@ ROUTER_LINE_CAP = 8082
 # move into a leaf and then grow there forever. One budget over every root
 # module makes extraction neutral (lines move, total stays) while real growth
 # still trips the guard. Ratchet it down, never up without a reviewed reason.
-ROOT_MODULE_LINE_CAP = 22813
+# #324: network_control.py guard worker gained CachedJson preferences reuse and
+# private O_NOFOLLOW log opening (+80 net root-module lines).
+ROOT_MODULE_LINE_CAP = 22893
 
 
 def _imported_names(path: Path) -> set[str]:
