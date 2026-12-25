@@ -23,7 +23,7 @@ New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 New-Item -ItemType Directory -Force -Path $Bin | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $Dest 'providers') | Out-Null
 
-foreach ($Name in @('router.py', 'setup_tui.py', 'monitor.py', 'network_control.py', 'route_watcher.py', 'proxy_tray.py', 'autodetect_refresh.py', 'domain_autodetect.py', 'egress.py', 'state.py', 'singbox.py', 'engine.py', 'config_schema.py', 'worker_lock.py', 'providers_check.py', 'net_safety.py', 'model_relay.py', 'status_snapshot.py', 'dashboard_profile_manager.py', 'provider_lifecycle.py', 'selective_tun.py', 'codex_gateway.mjs')) {
+foreach ($Name in @('router.py', 'setup_tui.py', 'monitor.py', 'network_control.py', 'route_watcher.py', 'proxy_tray.py', 'autodetect_refresh.py', 'domain_autodetect.py', 'egress.py', 'state.py', 'singbox.py', 'engine.py', 'config_schema.py', 'worker_lock.py', 'providers_check.py', 'net_safety.py', 'model_relay.py', 'status_snapshot.py', 'dashboard_profile_manager.py', 'provider_lifecycle.py', 'provider_upstream.py', 'selective_tun.py', 'codex_gateway.mjs')) {
   Copy-Item (Join-Path $ScriptDir $Name) -Destination $Dest -Force
 }
 Copy-Item (Join-Path $ScriptDir 'router.example.json') -Destination $Dest -Force
