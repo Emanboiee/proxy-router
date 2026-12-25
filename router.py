@@ -2448,7 +2448,7 @@ def _apply_upstream_failure(name: str, profile: Path | None, reason: str, cooldo
     print(f"router: marked {profile.stem} upstream error '{reason}' ({action} {seconds}s)", file=sys.stderr)
 
 
-def persisted_active(name: str) -> Path | None:
+def persisted_active(name: str, *, fast: bool = False) -> Path | None:
     """The profile the running tunnel was last configured with
     (state/<name>.active), regardless of cooldown/block state.
 
@@ -2459,12 +2459,13 @@ def persisted_active(name: str) -> Path | None:
     exit for the tunnel's health (one dead exit poisoning the whole pool's
     records). Returns the profile from the state file, or None when there is
     no state file / the stem has no matching *.conf (callers fall back to
-    resolve_active without a preference).
+    resolve_active without a preference). ``fast`` skips the generated-config
+    comparison (per-profile DNS): the persisted marker is authoritative.
     """
     profiles = provider_files(name)
     if not profiles:
         return None
-    live = configured_profile(name) if engine_alive() else None
+    live = configured_profile(name) if not fast and engine_alive() else None
     if live is not None:
         state = ROOT / "state" / f"{name}.active"
         try:
@@ -5577,10 +5578,10 @@ def vpn_status() -> int:
     return rc
 
 
-def _provider_status(name: str) -> dict:
+def _provider_status(name: str, *, fast: bool = False) -> dict:
     from status_snapshot import build_provider_status
 
-    return build_provider_status(globals(), name)
+    return build_provider_status(globals(), name, fast=fast)
 
 
 def _legacy_launch_agents() -> list[str]:
