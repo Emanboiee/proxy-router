@@ -270,7 +270,7 @@ export async function getCachedLiveStatus(): Promise<LiveStatus> {
   return await invoke<LiveStatus>('cached_live_status');
 }
 /** Engine verbs the desktop app may run (mirrors the Rust allowlist). */
-export type EngineAction = 'connect' | 'disconnect' | 'reconnect';
+export type EngineAction = 'connect' | 'disconnect' | 'reconnect' | 'vpn-on' | 'vpn-off';
 
 /** Preset each built-in profile maps to in the real router config. */
 const PROFILE_PRESET: Record<string, string> = {
@@ -317,6 +317,15 @@ export interface EngineConfig {
   vpn?: Record<string, unknown>;
   keepalive?: Record<string, unknown>;
   rotation?: Record<string, unknown>;
+}
+
+/** One destination ruleset advertised by `vpn rulesets`. */
+export interface VpnRuleset {
+  name: string;
+  usable: boolean;
+  provider?: string;
+  description?: string;
+  cidr_count?: number;
 }
 
 /** Network detection: current Wi-Fi plus the SSID -> preset map. */
@@ -418,6 +427,12 @@ export interface RoutingState {
 export async function applyPreset(name: string): Promise<void> {
   if (!isTauri()) return;
   await invoke('apply_preset', { name });
+}
+
+/** Select a destination ruleset for selective TUN (allowlisted engine-side). */
+export async function selectRuleset(name: string): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('select_ruleset', { name });
 }
 
 export async function getRouting(): Promise<RoutingState> {

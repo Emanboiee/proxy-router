@@ -26,7 +26,7 @@ foreach ($Name in @('examples', 'guides', 'rulesets')) {
   New-Item -ItemType Directory -Force -Path (Join-Path $Dest $Name) | Out-Null
 }
 
-foreach ($Name in @('router.py', 'setup_tui.py', 'monitor.py', 'network_control.py', 'route_watcher.py', 'proxy_tray.py', 'autodetect_refresh.py', 'domain_autodetect.py', 'egress.py', 'state.py', 'singbox.py', 'engine.py', 'config_schema.py', 'worker_lock.py', 'providers_check.py', 'net_safety.py', 'model_relay.py', 'status_snapshot.py', 'dashboard_profile_manager.py', 'provider_lifecycle.py')) {
+foreach ($Name in @('router.py', 'setup_tui.py', 'monitor.py', 'network_control.py', 'route_watcher.py', 'proxy_tray.py', 'autodetect_refresh.py', 'domain_autodetect.py', 'egress.py', 'state.py', 'singbox.py', 'engine.py', 'config_schema.py', 'worker_lock.py', 'providers_check.py', 'net_safety.py', 'model_relay.py', 'status_snapshot.py', 'dashboard_profile_manager.py', 'provider_lifecycle.py', 'selective_tun.py')) {
   Copy-Item (Join-Path $ScriptDir $Name) -Destination $Dest -Force
 }
 Copy-Item (Join-Path $ScriptDir 'router.example.json') -Destination $Dest -Force
@@ -127,7 +127,7 @@ else {
 
 if ($SetPath) {
   $UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-  if (-not $UserPath -or $UserPath -notlike "*$Bin*") {
+  if (-not $UserPath -or -not $UserPath.Contains($Bin)) {
     $NewPath = if ($UserPath) { "$Bin;$UserPath" } else { $Bin }
     [Environment]::SetEnvironmentVariable('Path', $NewPath, 'User')
     Write-Host "Added $Bin to your user PATH (takes effect in new shells)."

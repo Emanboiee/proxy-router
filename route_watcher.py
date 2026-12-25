@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
+import ipaddress
 import json
 import os
 import re
@@ -37,11 +39,22 @@ EVENTS_NAME = "events.jsonl"
 WORKER_LOG_NAME = "worker.log"
 ENGINE_PID_NAME = "sing-box.pid"
 DEFAULT_INTERVAL = 2.0
+LIFECYCLE_LOCK_TIMEOUT = 5.0
+# The worker cleans up its own markers on exit. When a stopper already holds
+# the lifecycle lock it will clear them itself, so the child never waits on
+# the process that is waiting for the child to exit.
+WORKER_CLEANUP_LOCK_TIMEOUT = 0.05
 DEFAULT_ROUTER_PORT = 2080
 DEFAULT_CRITICAL_DOMAINS = ("opencode.ai",)
 ENGINE_DOWN_GRACE_TICKS = 3
 TARGET_IDLE_SECONDS = 60.0
 PROBE_EVERY_SECONDS = 10.0
+# #315: active subdomains are not bounded by the configured-domain prune, and
+# each probe is a serial curl with an 8s timeout. Cap both the retained target
+# set and the probes launched per tick so a burst of hosts cannot stall the 2s
+# watcher loop.
+LAST_TARGET_CAP = 32
+PROBES_PER_TICK = 4
 CLIENT_SNAPSHOT_EVERY_SECONDS = 5.0
 FAILURE_WINDOW_SECONDS = 60.0
 MIN_TRANSPORT_FAILURES = 2
@@ -332,25 +345,94 @@ def _rotate_events(path: Path) -> None:
         pass
 
 
+def _enforce_event_line_cap(path: Path) -> None:
+    """Keep the newest EVENT_MAX_LINES events, independent of the byte cap.
+
+    A slow trickle of small events can outgrow the line count while staying
+    well under EVENT_MAX_BYTES, so the declared cap must be applied here too.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        if len(lines) <= EVENT_MAX_LINES:
+            return
+        path.write_text("".join(lines[-EVENT_MAX_LINES:]), encoding="utf-8")
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+@contextlib.contextmanager
+def _events_lock(root: Path):
+    """Serialize watcher writers of events.jsonl across processes.
+
+    Start/stop locking covers only the spawn window; two workers can overlap
+    for the brief cleanup window. The lock file is persistent: unlinking it on
+    release would let a waiter guard an orphaned inode while a fresh opener
+    locks a new file at the same path.
+    """
+    path = state_dir(root) / "events.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open("a")
+    try:
+        # A sudo-started worker creates this persistent lock root-owned 0644.
+        # A later non-root worker opens the same path; without world-write its
+        # open raises PermissionError and append_event silently drops the event.
+        os.chmod(path, 0o666)
+    except OSError:
+        pass
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            handle.write("0")
+            handle.flush()
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        finally:
+            handle.close()
+
+
 def append_event(root: Path, event: dict) -> None:
     path = events_file(root)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        _rotate_events(path)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(event, separators=(",", ":")) + "\n")
+        # #332 P1: two watcher workers can overlap during stop/start, so the
+        # non-atomic line-cap trim must not run while the other appends.
+        with _events_lock(root):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _rotate_events(path)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(event, separators=(",", ":")) + "\n")
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+            _enforce_event_line_cap(path)
+            # A root-owned worker (sudo-start path) must hand events back to
+            # the invoking user; otherwise `watcher logs` fails on a 0600 file.
+            _hand_back_ownership(path)
     except OSError as exc:
         # An unwritable/starved log (e.g. root-owned from an elevated reload)
         # must never kill the watcher loop; drop the event with a trace.
         print(f"route-watcher: append_event skipped ({exc})", file=sys.stderr)
-        return
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
-    # A root-owned worker (sudo-start path) must hand events back to the
-    # invoking user; otherwise `watcher logs` fails on a 0600 root file.
-    _hand_back_ownership(path)
 
 
 
@@ -378,6 +460,35 @@ class RotationGuard:
         return True
 
 
+_HOSTNAME_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\Z")
+
+
+def valid_probe_host(host: str) -> bool:
+    """Only a bare DNS name / IP may be interpolated into a probe URL.
+
+    Connection-log hosts are attacker-influenced: an ``@`` turns the host into
+    curl userinfo, and ``/``/``?``/``#`` rewrite the request target. Reject
+    anything that is not exactly one hostname or one IP literal.
+    """
+    if not isinstance(host, str) or not host or len(host) > 253:
+        return False
+    if host.startswith("["):
+        if not host.endswith("]"):
+            return False
+        try:
+            ipaddress.IPv6Address(host[1:-1])
+        except ValueError:
+            return False
+        return True
+    if _HOSTNAME_RE.fullmatch(host):
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 def probe_target(root: Path, host: str, *, runner: Callable = subprocess.run) -> dict:
     """Probe the exact routed target through the local proxy.
 
@@ -385,6 +496,10 @@ def probe_target(root: Path, host: str, *, runner: Callable = subprocess.run) ->
     A curl transport failure (exit code != 0) is the signal used for rotation;
     upstream HTTP errors are recorded but do not cause blind exit churn.
     """
+    if not valid_probe_host(host):
+        # Not a transport failure — a malformed target must never trigger rotation.
+        return {"ok": False, "transport_failure": False, "underlay_signal": False,
+                "error": "invalid target host", "host": host}
     url = f"https://{host}/zen/v1/models" if domain_matches(host, "opencode.ai") else f"https://{host}/"
     try:
         result = runner(
@@ -618,6 +733,26 @@ def _network_check_hop(root: Path) -> None:
         )
 
 
+def _prune_last_targets(last_target: dict[str, float], domains: tuple[str, ...]) -> None:
+    """Drop hosts no longer covered by a configured domain (#315).
+
+    ``last_target`` is fed by log events seen under earlier router configs, so
+    it grew without bound. Bounding it to the live domain set removes only
+    entries the probe loop would skip once idle anyway; active hosts (including
+    subdomains) are kept, so probe and restore decisions are unchanged.
+    """
+    for host in list(last_target):
+        if not any(domain_matches(host, domain) for domain in domains):
+            del last_target[host]
+    if len(last_target) > LAST_TARGET_CAP:
+        # Keep the most recently seen hosts (LRU by observation time); evict
+        # the oldest so a burst of subdomains cannot grow the dict without
+        # bound. ``last_target`` values are monotonic timestamps.
+        for host, _ in sorted(last_target.items(), key=lambda item: item[1])[
+                :len(last_target) - LAST_TARGET_CAP]:
+            del last_target[host]
+
+
 def worker(root: Path, interval: float = DEFAULT_INTERVAL, *, sleep: Callable = time.sleep) -> int:
     root = Path(root).resolve()
     domains = critical_domains(root)
@@ -663,6 +798,7 @@ def worker(root: Path, interval: float = DEFAULT_INTERVAL, *, sleep: Callable = 
             # target set each tick so transparent capture starts observing a
             # newly configured domain without requiring a router restart.
             domains = critical_domains(root)
+            _prune_last_targets(last_target, domains)
             router_port(root)
             # Probe one representative per configured lane even before a slow
             # connection timeout produces its first log line.
@@ -720,9 +856,18 @@ def worker(root: Path, interval: float = DEFAULT_INTERVAL, *, sleep: Callable = 
                 last_network_check = time.monotonic()
                 _network_check_hop(root)
             now = time.monotonic()
-            for host, seen_at in list(last_target.items()):
-                if now - seen_at > TARGET_IDLE_SECONDS or now - last_probe.get(host, 0) < PROBE_EVERY_SECONDS:
+            probes_this_tick = 0
+            # #315: probe the least-recently-probed hosts first and stop after
+            # the per-tick budget, so a slow host (8s curl timeout) cannot
+            # delay the rest of the 2s watcher loop.
+            probe_order = sorted(last_target, key=lambda h: last_probe.get(h, 0.0))
+            for host in probe_order:
+                seen_at = last_target.get(host)
+                if seen_at is None or now - seen_at > TARGET_IDLE_SECONDS or now - last_probe.get(host, 0) < PROBE_EVERY_SECONDS:
                     continue
+                if probes_this_tick >= PROBES_PER_TICK:
+                    break
+                probes_this_tick += 1
                 last_probe[host] = now
                 result = probe_target(root, host)
                 provider = last_provider.get(host) or provider_for_host(root, host)
@@ -847,6 +992,16 @@ def engine_pid_alive(root: Path | None = None) -> bool:
 def _cleanup_worker_state(root: Path, owner_pid: int) -> None:
     """Remove watcher markers only when they still belong to this worker."""
     try:
+        with worker_lock.exclusive(state_dir(root) / "start.lock",
+                                   timeout=WORKER_CLEANUP_LOCK_TIMEOUT):
+            _unlink_worker_state(root, owner_pid)
+    except TimeoutError:
+        # A concurrent lifecycle call owns the markers; leave them alone.
+        return
+
+
+def _unlink_worker_state(root: Path, owner_pid: int) -> None:
+    try:
         if pid_file(root).read_text().strip() != str(owner_pid):
             return
     except (OSError, ValueError):
@@ -941,6 +1096,17 @@ def stop(root: Path | None = None, *, timeout: float = 5.0,
     stale/foreign (nothing live owns them).
     """
     root = Path(root) if root is not None else ROOT
+    try:
+        with worker_lock.exclusive(state_dir(root) / "start.lock",
+                                   timeout=LIFECYCLE_LOCK_TIMEOUT):
+            return _stop_locked(root, timeout=timeout, kill_timeout=kill_timeout,
+                                poll_interval=poll_interval)
+    except TimeoutError as exc:
+        return {"stopped": False, "error": str(exc)}
+
+
+def _stop_locked(root: Path, *, timeout: float, kill_timeout: float,
+                 poll_interval: float) -> dict:
     try:
         pid = int(pid_file(root).read_text().strip())
     except (OSError, ValueError):

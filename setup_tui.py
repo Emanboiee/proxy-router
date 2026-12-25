@@ -2955,6 +2955,8 @@ def main(argv=None, root=None) -> int:
                         help="apply a preset by name (built-in or custom; bare --preset applies 'default')")
     parser.add_argument("--preset-list", action="store_true",
                         help="list available presets (built-in and custom)")
+    parser.add_argument("--preset-list-json", action="store_true",
+                        help="list available presets as JSON (machine-readable)")
     parser.add_argument("--preset-add", metavar="NAME",
                         help="create a custom preset file under presets/")
     parser.add_argument("--provider", metavar="PROVIDER",
@@ -3041,6 +3043,11 @@ def main(argv=None, root=None) -> int:
         for name in preset_names(ROOT):
             source = "built-in" if name in _BUILTIN_PRESETS else "custom"
             print(f"  {name:16s} ({source})")
+    if args.preset_list_json:
+        print(json.dumps({"presets": [
+            {"name": name, "source": "built-in" if name in _BUILTIN_PRESETS else "custom"}
+            for name in preset_names(ROOT)
+        ]}))
     if args.preset_add:
         try:
             if not args.provider:
@@ -3063,7 +3070,7 @@ def main(argv=None, root=None) -> int:
             or args.autocheck or autocheck_overrides or args.fallback
             or args.fallback_clear or args.transparent or args.transparent_off
             or args.keepalive_install or args.keepalive_remove
-            or args.preset or args.bridge_install
+            or args.preset or args.preset_list_json or args.bridge_install
             or args.bridge_force_install or args.bridge_check):
         rc = wizard(ROOT)
     return rc
