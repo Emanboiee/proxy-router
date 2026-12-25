@@ -81,12 +81,12 @@ export function nordLocationsList(options: CountryPickerOptions & { scope?: stri
   const searchId = 'country-search';
   const quick = [...inventory].sort((a, b) => (b.count - a.count) || a.code.localeCompare(b.code)).slice(0, 5);
   const quickRow = `<div class="nord-quick-row" aria-label="Popular countries">
-    <button type="button" class="nord-quick-chip ${current === '' ? 'is-selected' : ''}" data-action="pick-country" data-country="" aria-pressed="${current === ''}" aria-label="Automatic" title="Automatic">${globeIcon()}</button>
+    <button type="button" class="nord-quick-chip ${current === '' ? 'is-selected' : ''}" data-action="pick-country" data-country="" aria-pressed="${current === ''}" aria-label="Fastest" title="Fastest">${globeIcon()}</button>
     ${quick.map(item => `<button type="button" class="nord-quick-chip ${current === item.code ? 'is-selected' : ''}" data-action="pick-country" data-country="${esc(item.code)}" aria-pressed="${current === item.code}" aria-label="${esc(countryName(item.code))}" title="${esc(countryName(item.code))} (${item.count})">${flagImage(item.code)}</button>`).join('')}
   </div>`;
 
   const rows = [
-    `<li data-country-entry data-search="automatic auto any"><button type="button" class="country-row nord-row ${current === '' ? 'is-selected' : ''}" data-action="pick-country" data-country="" aria-pressed="${current === ''}" ${options.busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">${globeIcon()}</span><span class="country-name">Automatic</span><span class="country-code">ANY</span></button></li>`,
+    `<li data-country-entry data-search="fastest automatic auto any"><button type="button" class="country-row nord-row ${current === '' ? 'is-selected' : ''}" data-action="pick-country" data-country="" aria-pressed="${current === ''}" ${options.busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">${globeIcon()}</span><span class="country-name">Fastest</span><span class="country-code">ANY</span></button></li>`,
     ...inventory.map(item => `<li data-country-entry data-search="${esc(countryName(item.code).toLowerCase())} ${item.code.toLowerCase()} ${esc(item.servers.map(entry => entry.server).join(' ').toLowerCase())}"><button type="button" class="country-row nord-row ${current === item.code ? 'is-selected' : ''}" data-action="pick-country" data-country="${esc(item.code)}" data-count="${item.count}" aria-pressed="${current === item.code}" aria-label="${esc(countryName(item.code))}, ${item.count} installed server${item.count === 1 ? '' : 's'}" ${options.busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">${flagImage(item.code)}</span><span class="country-name">${esc(countryName(item.code))}</span><span class="country-code">${esc(item.code)}</span></button></li>`),
   ].join('');
 
@@ -111,7 +111,7 @@ export function countryList(provider: Provider, busy: boolean): string {
   const countries = Array.from(new Set(Object.values(provider.serverCountries ?? {})))
     .sort((a, b) => countryName(a).localeCompare(countryName(b)));
   const rows = [
-    `<li><button type="button" class="country-row" data-action="pick-country" data-country="" aria-pressed="${current === ''}" ${busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">${globeIcon()}</span><span class="country-name">Automatic</span><span class="country-code">ANY</span></button></li>`,
+    `<li><button type="button" class="country-row" data-action="pick-country" data-country="" aria-pressed="${current === ''}" ${busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">${globeIcon()}</span><span class="country-name">Fastest</span><span class="country-code">ANY</span></button></li>`,
     ...countries.map(code => `<li><button type="button" class="country-row" data-action="pick-country" data-country="${esc(code)}" aria-pressed="${code === current}" ${busy ? 'disabled' : ''}><span class="country-flag" aria-hidden="true">${flagImage(code)}</span><span class="country-name">${esc(countryName(code))}</span><span class="country-code">${esc(code)}</span></button></li>`),
   ].join('');
   return `<div class="country-picker" data-country-picker>

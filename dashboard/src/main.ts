@@ -300,7 +300,7 @@ function homePage(): string {
       <p class="lead">${description}</p>
       <div class="hero-actions">${action}</div>
       ${heroActionError()}
-      <p class="home-next-exit">${exitCountry ? `Next exit · <strong>${esc(exitCountry)}</strong>` : 'Next exit · Automatic'}</p>
+      <p class="home-next-exit">${exitCountry ? `Next exit · <strong>${esc(exitCountry)}</strong>` : 'Next exit · Fastest'}</p>
       ${homeProfileControl('Mode')}
     </div>
     <div class="home-country-slot">${homeCountrySelector()}</div>
@@ -486,7 +486,7 @@ async function chooseCountry(country: string): Promise<void> {
       snapshot = controller.snapshot();
       await refreshStatus({ silent: true });
     }
-    announce(country ? `Country set to ${countryName(country)}` : 'Country set to automatic · any country');
+    announce(country ? `Country set to ${countryName(country)}` : 'Country set to Fastest · any country');
   } catch (error) {
     announce(error instanceof Error ? error.message : 'Could not select country');
   } finally {
@@ -518,14 +518,14 @@ function consoleCountryHero(): string {
   const action = connected ? 'disconnect' : 'connect';
   const actionLabel = connected ? 'Disconnect' : 'Connect';
   const flag = shownCountry ? flagImage(shownCountry) : globeIcon();
-  const name = shownCountry ? countryName(shownCountry) : 'Automatic';
+  const name = shownCountry ? countryName(shownCountry) : 'Fastest';
   const inventory = countryInventory({providers: snapshot.providers, exitMap});
   const totalCountries = inventory.length;
   const subtitle = !chosen ? 'No WireGuard provider with installed exits'
     : `${esc(chosen.name)} · ${chosen.servers.length} configs · ${totalCountries} countries`;
   const statusText = connected ? 'Connected' : 'Not connected';
   const serverLine = chosen
-    ? `${pin ? `Pinned · ${countryName(pin)}` : 'Automatic'} · ${chosen.server || 'Unknown exit'}`
+    ? (pin ? `Pinned · ${countryName(pin)} · ${chosen.server || 'Unknown exit'}` : 'Picks the healthiest exit')
     : 'No installed exits';
   return `<div class="nord-hero-head">
       <div class="nord-place">
@@ -678,8 +678,8 @@ function homeCountrySelector(): string {
   const activeCountry = chosen.serverCountries?.[chosen.server] ?? '';
   const shown = pin || activeCountry;
   const flag = shown ? flagImage(shown) : globeIcon();
-  const name = shown ? countryName(shown) : 'Automatic';
-  const summary = pin ? `Pinned to ${name}` : previewState === 'connected' ? `Active exit: ${name}` : 'Automatic · any installed country';
+  const name = shown ? countryName(shown) : 'Fastest';
+  const summary = pin ? `Pinned to ${name}` : previewState === 'connected' ? `Active exit: ${name}` : 'Fastest · any installed country';
   const providerPicker = selectable.length > 1
     ? `<label class="country-provider-label" for="home-country-provider">Provider</label><select id="home-country-provider" class="country-provider-select" ${busy ? 'disabled' : ''}>${selectable.map(provider => `<option value="${esc(provider.id)}" ${provider.id === chosen.id ? 'selected' : ''}>${esc(provider.name)}</option>`).join('')}</select>`
     : `<span class="country-provider-static">${esc(chosen.name)}</span>`;

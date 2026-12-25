@@ -594,8 +594,10 @@ html[data-layout="compact"][data-scheme="light"]:has(.polished-preview) {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 0 10px;
+  height: 0;
   min-height: 0;
+  overflow: visible;
   border-bottom: 0;
   background: transparent;
 }
@@ -605,7 +607,7 @@ html[data-layout="compact"][data-scheme="light"]:has(.polished-preview) {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 12px;
+  padding: 0 12px 12px;
   background: #000 !important;
   background-image: none !important;
 }
@@ -615,7 +617,7 @@ html[data-layout="compact"] { background: #000; }
 :root[data-layout="compact"] .nord-board { display: block; }
 :root[data-layout="compact"] .right-col { display: none; }
 
-:root[data-layout="compact"] .hero.nord-hero { height: auto; padding: 16px; gap: 12px; border: 1px solid #2a2a2c; background: #0c0c0d; width: min(100%, 480px); margin-inline: auto; }
+:root[data-layout="compact"] .hero.nord-hero { height: auto; padding: 16px 18px; gap: 10px; border: 1px solid #2a2a2c; background: #0c0c0d; width: min(100%, 480px); margin-inline: auto; border-radius: 14px; }
 :root[data-layout="compact"] .nord-hero-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 :root[data-layout="compact"] .nord-place { display: flex; align-items: center; gap: 12px; min-width: 0; }
 :root[data-layout="compact"] .nord-flag-lg { width: 48px; height: 48px; }
@@ -623,7 +625,7 @@ html[data-layout="compact"] { background: #000; }
 :root[data-layout="compact"] .nord-dot { width: 7px; height: 7px; border-radius: 50%; background: #555b66; }
 :root[data-layout="compact"] .nord-dot.is-on { background: #3ddc84; }
 :root[data-layout="compact"] .nord-hero .hero-country-name { margin: 2px 0 0; font-size: 1.45rem; font-weight: 650; line-height: 1.15; color: #fff; }
-:root[data-layout="compact"] .nord-hero .hero-country-sub { margin: 3px 0 0; font-size: .76rem; color: #8b8b8f; }
+:root[data-layout="compact"] .nord-hero .hero-country-sub { margin: 3px 0 0; font-size: .76rem; color: #8b8b8f; max-width: 240px; }
 :root[data-layout="compact"] .nord-provider-line { margin: 0; font-size: .75rem; color: #8b8b8f; }
 :root[data-layout="compact"] .nord-hero .power { position: relative; width: 72px; height: 72px; min-height: 0; flex: 0 0 auto; border: 0; border-radius: 50%; background: transparent; padding: 0; color: #8b8b8f; }
 :root[data-layout="compact"] .nord-hero .power svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }

@@ -69,7 +69,7 @@ test('Overview country selector pins a provider to Singapore and back to automat
   const rows = hero.locator('button.country-row');
   await expect(rows).toHaveCount(4);
   expect(await rows.allTextContents()).toEqual([
-    'AutomaticANY',
+    'FastestANY',
     'GermanyDE',
     'SingaporeSG',
     'United StatesUS',
@@ -99,7 +99,7 @@ test('Overview country selector pins a provider to Singapore and back to automat
   expect(calls).toContainEqual({command: 'set_provider_country', args: {providerId: 'proton', country: 'SG'}});
 
   await rows.nth(0).click();
-  await expect(page.locator('#announcement')).toHaveText('Country set to automatic · any country');
+  await expect(page.locator('#announcement')).toHaveText('Country set to Fastest · any country');
   await expect(rows.nth(0)).toHaveAttribute('aria-pressed', 'true');
   const after = await page.evaluate(() => (window as any).__countryCalls as Array<{command: string; args: unknown}>);
   expect(after).toContainEqual({command: 'set_provider_country', args: {providerId: 'proton', country: null}});

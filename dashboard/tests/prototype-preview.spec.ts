@@ -13,7 +13,7 @@ test('browser preview Horizontal Home keeps the searchable country panel', async
   const rows = panel.locator('button.country-row');
   await expect(rows).toHaveCount(4);
   expect(await rows.allTextContents()).toEqual([
-    'AutomaticANY',
+    'FastestANY',
     'NetherlandsNL',
     'SingaporeSG',
     'United StatesUS',
@@ -39,7 +39,7 @@ test('browser preview Horizontal Home keeps the searchable country panel', async
   await expect(rows.nth(2)).toHaveAttribute('aria-pressed', 'true');
 
   await rows.nth(0).click();
-  await expect(page.locator('#announcement')).toHaveText('Country set to automatic · any country');
+  await expect(page.locator('#announcement')).toHaveText('Country set to Fastest · any country');
   await expect(panel.locator('.country-current-name')).toHaveText('United States');
   await expect(rows.nth(0)).toHaveAttribute('aria-pressed', 'true');
 });
@@ -60,6 +60,6 @@ test('browser preview opens in Compact by default and expands to Console Overvie
   await expect(hero.getByRole('heading', {name: 'Singapore'})).toBeVisible();
 
   await hero.locator('button.country-row[data-country=""]').click();
-  await expect(page.locator('#announcement')).toHaveText('Country set to automatic · any country');
+  await expect(page.locator('#announcement')).toHaveText('Country set to Fastest · any country');
   await expect(hero.getByRole('heading', {name: 'United States'})).toBeVisible();
 });
