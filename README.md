@@ -413,8 +413,11 @@ Platform notes:
 
 - **Linux**: needs root for the TUN device + route table (iproute2)
   (`sudo proxy-router vpn on`).
-- **Windows**: needs an elevated shell and `wintun.dll` next to
-  `sing-box.exe` (drop it from the official Wintun release).
+- **Windows**: needs an elevated shell and `wintun.dll` beside
+  `sing-box.exe`. Get it from the official Wintun release
+  (https://www.wintun.net/builds/wintun-0.14.1.zip) and copy
+  `bin\amd64\wintun.dll` (or `bin\arm64` on ARM64) into the install's `bin`
+  directory; `install.ps1` detects it and prints the exact path when missing.
 - **macOS**: needs root to create the `utun` interface. Run
   `proxy-router elevate install` once; the authenticated installer snapshots
   and hashes its source, installs a minimal root-owned lifecycle helper and a
