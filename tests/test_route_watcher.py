@@ -501,6 +501,10 @@ class RouteWatcherTests(unittest.TestCase):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         victim = subprocess.Popen(["sleep", "30"])
+        # LIFO cleanups: signal first, then reap. A kill-only cleanup races
+        # the safety harness's teardown check, which polls the child right
+        # after the test and reports a just-killed-but-unreaped PID as a leak.
+        self.addCleanup(victim.wait)
         self.addCleanup(victim.kill)
         (root / "sing-box.pid").write_text(str(victim.pid))
         w.pid_file(root).parent.mkdir(parents=True, exist_ok=True)
