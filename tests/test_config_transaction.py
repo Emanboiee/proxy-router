@@ -1,6 +1,9 @@
-"""#233: config changes must be one validated transaction."""
+"""#233/#319: config changes must be one validated transaction."""
 import json
 import os
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
 from unittest import mock
 
@@ -8,6 +11,8 @@ import pytest
 import state
 
 from tests.test_router_regressions import load_router
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _config(tag="NEW"):
@@ -42,6 +47,70 @@ def test_publish_validated_publishes_only_after_validation(tmp_path):
     assert order == [("validate", "OLD")]
     assert json.loads(live.read_text())["tag"] == "NEW"
     assert not list(tmp_path.glob("*.candidate"))
+
+
+def _run_crashing_publish(live, text):
+    """Publish in a child that dies between the candidate write and validation.
+
+    ``os._exit`` skips the ``finally`` cleanup and every atexit hook, which is
+    the closest in-process stand-in for a hard crash.
+    """
+    script = textwrap.dedent(
+        """
+        import os
+        import sys
+
+        import state
+
+        live, text = sys.argv[1], sys.argv[2]
+
+        def validate(candidate):
+            with open(candidate, encoding="utf-8") as handle:
+                assert handle.read() == text
+            os._exit(17)  # crash after the candidate write, before validation
+
+        state.publish_validated(live, text, validate)
+        os._exit(0)  # pragma: no cover - validate must crash first
+        """
+    )
+    return subprocess.run(
+        [sys.executable, "-c", script, str(live), text],
+        cwd=str(REPO_ROOT),
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_crash_between_candidate_write_and_validation_leaves_live_byte_identical(tmp_path):
+    """#319 fault injection: a hard crash mid-validation must not publish."""
+    live = tmp_path / "sing-box.json"
+    original = b'{"live": "original"}\n'
+    live.write_bytes(original)
+    text = json.dumps(_config("CRASHED"))
+
+    result = _run_crashing_publish(live, text)
+
+    assert result.returncode == 17, result.stderr
+    assert live.read_bytes() == original
+    leftovers = sorted(p.name for p in tmp_path.iterdir() if p != live)
+    assert leftovers == [f".{live.name}.candidate"]
+    assert (tmp_path / leftovers[0]).read_text() == text
+
+
+def test_failing_validator_leaves_live_file_untouched(tmp_path):
+    live = tmp_path / "sing-box.json"
+    original = b'{"live": "original"}\x00\xff'
+    live.write_bytes(original)
+    before = live.stat()
+
+    assert state.publish_validated(live, json.dumps(_config()), lambda p: False) is False
+
+    after = live.stat()
+    assert live.read_bytes() == original
+    assert (after.st_ino, after.st_mtime_ns, after.st_size) == (
+        before.st_ino, before.st_mtime_ns, before.st_size)
+    assert list(tmp_path.iterdir()) == [live]
 
 
 def test_enospc_does_not_truncate_live_config(tmp_path):
