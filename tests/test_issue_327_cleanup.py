@@ -54,4 +54,4 @@ def test_explain_host_uses_top_level_imports():
     assert len(local_imports) == 1, f"explain_host has stray imports: {local_imports}"
     deferred = local_imports[0]
     assert isinstance(deferred, ast.ImportFrom) and deferred.module == "model_relay"
-    assert [alias.name for alias in deferred.names] == ["route_provider"]
+    assert [alias.name for alias in deferred.names] == ["route_decision"]
