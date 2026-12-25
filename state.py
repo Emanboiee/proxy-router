@@ -18,6 +18,124 @@ import time
 from pathlib import Path
 from typing import Callable
 
+_IS_WINDOWS = os.name == "nt"
+
+# Explicit private DACLs for state that carries WireGuard keys.  The leading
+# ``P`` protects the DACL, dropping every inherited grant; only the current
+# user, SYSTEM and Administrators remain.
+def _windows_private_sddl(path: Path, user_sid: str) -> str:
+    """Return the protected owner/SYSTEM/Administrators DACL for ``path``.
+
+    Directories carry the ACEs to children (``OICI``); files do not.
+    """
+    if path.is_dir():
+        return (f"D:P(A;OICI;FA;;;{user_sid})"
+                f"(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+    return f"D:P(A;;FA;;;{user_sid})(A;;FA;;;SY)(A;;FA;;;BA)"
+
+
+def _windows_user_sid() -> str:
+    """Return the current process user's SID string (for example S-1-5-21-...)."""
+    import ctypes
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    get_current_process = kernel32.GetCurrentProcess
+    get_current_process.argtypes = []
+    get_current_process.restype = wintypes.HANDLE
+    open_process_token = advapi32.OpenProcessToken
+    open_process_token.argtypes = [wintypes.HANDLE, wintypes.DWORD,
+                                   ctypes.POINTER(wintypes.HANDLE)]
+    open_process_token.restype = wintypes.BOOL
+    get_token_information = advapi32.GetTokenInformation
+    get_token_information.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                      ctypes.c_void_p, wintypes.DWORD,
+                                      ctypes.POINTER(wintypes.DWORD)]
+    get_token_information.restype = wintypes.BOOL
+    convert_sid = advapi32.ConvertSidToStringSidW
+    convert_sid.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    convert_sid.restype = wintypes.BOOL
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = [wintypes.HANDLE]
+    close_handle.restype = wintypes.BOOL
+    local_free = kernel32.LocalFree
+    local_free.argtypes = [ctypes.c_void_p]
+    local_free.restype = ctypes.c_void_p
+
+    token = wintypes.HANDLE()
+    if not open_process_token(get_current_process(), 0x0008, ctypes.byref(token)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        needed = wintypes.DWORD(0)
+        # TokenUser = 1. The first call only reports the buffer size.
+        get_token_information(token, 1, None, 0, ctypes.byref(needed))
+        buffer = ctypes.create_string_buffer(needed.value)
+        if not get_token_information(token, 1, buffer, needed, ctypes.byref(needed)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # TOKEN_USER starts with SID_AND_ATTRIBUTES: { PSID Sid; DWORD Attributes }
+        sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p))[0]
+        string_sid = wintypes.LPWSTR()
+        if not convert_sid(sid, ctypes.byref(string_sid)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return string_sid.value
+        finally:
+            local_free(ctypes.cast(string_sid, ctypes.c_void_p))
+    finally:
+        close_handle(token)
+
+
+def _set_windows_private_acl(path: Path) -> None:
+    """Replace ``path``'s DACL with the explicit private one.
+
+    ``os.chmod`` on Windows only toggles the read-only attribute, so Unix-style
+    0600 never establishes an owner-only DACL there.  This applies a protected
+    DACL through the Win32 security API instead.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    sddl = _windows_private_sddl(path, _windows_user_sid())
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = [wintypes.LPCWSTR, wintypes.DWORD,
+                        ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    convert.restype = wintypes.BOOL
+    set_file_security = advapi32.SetFileSecurityW
+    set_file_security.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p]
+    set_file_security.restype = wintypes.BOOL
+    local_free = kernel32.LocalFree
+    local_free.argtypes = [ctypes.c_void_p]
+    local_free.restype = ctypes.c_void_p
+
+    descriptor = ctypes.c_void_p()
+    if not convert(sddl, 1, ctypes.byref(descriptor), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        # DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION
+        information = 0x00000004 | 0x80000000
+        if not set_file_security(str(path), information, descriptor):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        local_free(descriptor)
+
+
+def harden_private_permissions(path: Path, mode: int = 0o600) -> None:
+    """Apply ``mode`` and, on Windows, an explicit private DACL.
+
+    On POSIX ``mode`` alone is the guarantee.  On Windows a mode with no
+    group/other bits also replaces the DACL, because the mode cannot express
+    an ACL.  Non-private modes (shared logs, 0644 files) keep their DACL.
+    """
+    path = Path(path)
+    os.chmod(path, mode)
+    if _IS_WINDOWS and mode & 0o077 == 0:
+        _set_windows_private_acl(path)
+
 
 def atomic_write(
     path: Path,
@@ -50,7 +168,7 @@ def atomic_write(
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(temporary, mode)
+        harden_private_permissions(temporary, mode)
         os.replace(temporary, path)
         temporary = None
         if on_commit is not None:

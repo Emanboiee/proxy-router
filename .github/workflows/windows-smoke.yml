@@ -28,6 +28,15 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
+      # codex_gateway.mjs ships to Windows through install.ps1, so its tests
+      # must run on Windows too, not only on the macOS pytest job.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Node gateway tests
+        run: node --test tests/codex_gateway.test.mjs
+
       # Same helper release.yml runs for every matrix target: engine download
       # + checksum verification, arch/version assert, runtime file manifest,
       # zip. No GITHUB_REF_NAME on pull requests, so the PR sha names the zip.

@@ -52,7 +52,7 @@ def test_windows_installer_checks_wintun_and_hardens_private_state():
     script = (ROOT / "install.ps1").read_text(encoding="utf-8")
 
     assert "$Wintun = Join-Path $Bin 'wintun.dll'" in script
-    assert "wintun.dll is not bundled" in script
+    assert "wintun.dll is not installed" in script
     assert "Set-PrivateAcl" in script
     assert "S-1-5-18" in script  # SYSTEM
     assert "S-1-5-32-544" in script  # Administrators
@@ -239,8 +239,6 @@ def test_powershell_scripts_satisfy_ast_contract():
 
 def _workflow_text(name: str) -> str:
     return (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
-
-
 def test_pull_request_windows_smoke_workflow_cannot_publish():
     """The PR Windows job is structurally incapable of writing a release.
 
@@ -297,4 +295,48 @@ def test_release_and_pr_windows_smoke_share_one_bundle_assembly():
     assert "pull_request" not in release_triggers
     assert set(release_triggers) == {"push", "workflow_dispatch"}
     assert "publish" in release_workflow["jobs"]
+
+
+def test_windows_installer_creates_every_optional_resource_destination():
+    """A fixed destination list drifts: presets/ was iterated but never made.
+
+    Under $ErrorActionPreference = 'Stop', copying a bundled presets/ file into
+    a missing $Dest\\presets aborted the whole clean install.
+    """
+    script = (ROOT / "install.ps1").read_text(encoding="utf-8")
+
+    assert "'examples', 'guides', 'presets', 'rulesets'" in script
+    loop = script.split("foreach ($Directory in", 1)[1].split("\n}\n", 1)[0]
+    assert "New-Item -ItemType Directory -Force -Path $DestinationDirectory" in loop, (
+        "each optional resource directory must create its destination before copying"
+    )
+    assert "foreach ($Name in @('examples', 'guides', 'rulesets'))" not in script
+
+
+def test_windows_installer_wintun_guidance_names_the_exact_artifact():
+    """Issue #67: 'detected with precise installation guidance', not a shrug."""
+    script = (ROOT / "install.ps1").read_text(encoding="utf-8")
+
+    assert "https://www.wintun.net/builds/wintun-0.14.1.zip" in script
+    assert "'AMD64' { 'amd64' }" in script
+    assert "'ARM64' { 'arm64' }" in script
+    assert "PROCESSOR_ARCHITEW6432" in script, "32-bit PowerShell must map to the host arch"
+    assert "elevated shell" in script
+    # A bundled wintun is installed; a PATH sing-box is checked where it lives.
+    assert "$BundledWintun = Join-Path $ScriptDir 'bin\\wintun.dll'" in script
+    assert "Get-Command sing-box.exe" in script
+
+
+def test_windows_smoke_proves_runtime_writes_replace_the_dacl():
+    """Inheritance is not enough: the engine's own private writes must carry
+    an explicit protected DACL for sing-box.json/last-good and provider keys."""
+    smoke = SMOKE.read_text(encoding="utf-8")
+
+    assert "state.atomic_write" in smoke
+    assert "setup_tui.import_profiles" in smoke
+    assert "runtime state write" in smoke
+    assert "runtime provider profile" in smoke
+    # The provider directory is created by mkdir inside the protected tree, so
+    # it is correctly inherited; the key file inside it must not be.
+    assert "runtime provider directory' -ExpectInherited" in smoke
 
