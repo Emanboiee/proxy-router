@@ -84,3 +84,78 @@ def test_explain_direct_when_nothing_available(tmp_path, capsys):
         {k: getattr(r, k) for k in dir(r) if not k.startswith("__")}, "discord.com")
     out = capsys.readouterr().out
     assert "direct" in out and "no route matched" in out
+
+
+def test_explain_same_root_subdomain_is_a_configured_suffix(tmp_path, capsys):
+    r = _controller(tmp_path)
+    r._effective_route_provider = lambda name: name
+    rc = status_snapshot.explain_host(
+        {k: getattr(r, k) for k in dir(r) if not k.startswith("__")}, "cdn.discord.com")
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "matched configured suffix rule 'discord.com' in route 'school'" in out
+
+
+def test_explain_explicit_cross_origin_root_is_named(tmp_path, capsys):
+    r = _controller(tmp_path)
+    r._effective_route_provider = lambda name: name
+    r._autodetect = {
+        "enabled": True,
+        "sources": {
+            "assets": {
+                "route_id": "school", "provider": "warp",
+                "roots": ["discord.com"], "extra_roots": ["example.net"],
+            }
+        },
+    }
+    rc = status_snapshot.explain_host(
+        {k: getattr(r, k) for k in dir(r) if not k.startswith("__")}, "media.example.net")
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "matched explicit cross-origin root rule 'example.net'" in out
+
+
+def test_explain_overlapping_routes_names_the_winner_and_shadowed_rule(tmp_path, capsys):
+    r = _controller(tmp_path)
+    conf = tmp_path / "proton.conf"
+    conf.write_text("x")
+    r._providers = {"warp": {}, "proton": {}}
+    r._routes = [
+        {"id": "school", "domains": ["discord.com"], "provider": "warp"},
+        {"id": "other", "domains": ["discord.com"], "provider": "proton"},
+    ]
+    r._usable_profile = lambda name, preferred=None: conf
+    r._effective_route_provider = lambda name: name
+    rc = status_snapshot.explain_host(
+        {k: getattr(r, k) for k in dir(r) if not k.startswith("__")}, "discord.com")
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "provider 'warp'; matched configured rule 'discord.com' in route 'school'" in out
+    assert "shadowed: rule 'discord.com' in route 'other' (provider 'proton', available)" in out
+
+
+def test_explain_labels_expired_learned_state_as_stale(tmp_path, capsys):
+    r = _controller(tmp_path)
+    r._effective_route_provider = lambda name: name
+    r._autodetect = {
+        "enabled": True,
+        "sources": {
+            "src": {
+                "route_id": "school", "provider": "warp",
+                "roots": ["discord.com"], "ttl_seconds": 60,
+            }
+        },
+    }
+    state_path = tmp_path / "state" / "autodetect" / "src.json"
+    state_path.parent.mkdir(parents=True)
+    state_path.write_text(json.dumps({
+        "route_id": "school",
+        "domains": {
+            "old.discord.com": {"first_seen": 1, "last_seen": 1, "expires_at": 1},
+        },
+    }))
+    rc = status_snapshot.explain_host(
+        {k: getattr(r, k) for k in dir(r) if not k.startswith("__")}, "old.discord.com")
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "stale learned state 'old.discord.com' (expired; not applied)" in out

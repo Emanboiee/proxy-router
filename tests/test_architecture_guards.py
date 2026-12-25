@@ -23,8 +23,9 @@ ROUTER_LINE_CAP = 8082
 # move into a leaf and then grow there forever. One budget over every root
 # module makes extraction neutral (lines move, total stays) while real growth
 # still trips the guard. Ratchet it down, never up without a reviewed reason.
-# +387 lines: restoring provider_upstream.py (#272) after it was dropped.
-ROOT_MODULE_LINE_CAP = 24000
+# +90 over 24000 (#272 provider_upstream restore + #183 route_decision/rule-kind
+# and stale-learned diagnostics in status_snapshot, domain_autodetect, model_relay).
+ROOT_MODULE_LINE_CAP = 24090
 
 def _imported_names(path: Path) -> set[str]:
     tree = ast.parse(path.read_text())

@@ -1,0 +1,9 @@
+[
+  {"url": "https://www.example.com/", "resource_type": "document"},
+  {"url": "https://api.example.com/v1/session", "resource_type": "xhr"},
+  {"url": "https://media.example.com/video/manifest.m3u8", "resource_type": "media"},
+  {"url": "wss://socket.example.com/feed", "resource_type": "websocket"},
+  {"url": "https://shared-cdn.example.net/widget.js", "resource_type": "script"},
+  {"url": "https://telemetry.unrelated.invalid/beacon", "resource_type": "ping"},
+  {"url": "data:text/plain,captured-but-not-a-host", "resource_type": "other"}
+]
