@@ -62,7 +62,8 @@ def _generated_config(mode: str, *, vpn: dict | None = None) -> dict:
         ruleset = root / "rulesets" / f"{vpn_config['selective']}.json"
         ruleset.parent.mkdir()
         ruleset.write_text(json.dumps({"provider": "proton", "ip_cidr": ["203.0.113.0/24"]}))
-    config, _active = router.build_singbox_config()
+    with mock.patch.object(router, "_bounded_getaddrinfo", return_value=["203.0.113.7"]):
+        config, _active = router.build_singbox_config()
     temporary.cleanup()
     return config
 
