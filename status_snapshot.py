@@ -209,8 +209,6 @@ def explain_host(namespace: dict, host: str) -> int:
     direct-fallback caveat for ``host``. Mirrors the attribution logic in
     model_relay.route_provider via the router namespace, like the observer
     does."""
-    import sys
-    from types import SimpleNamespace
     router = SimpleNamespace(**namespace)
     from model_relay import route_provider
     host = str(host or "").strip().lower().rstrip(".")
