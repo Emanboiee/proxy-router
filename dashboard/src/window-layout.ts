@@ -4,11 +4,9 @@ import type {LayoutPreset} from './controller';
 interface Rect {x: number; y: number; width: number; height: number}
 
 /** Promised inner size of each preset, in logical pixels. */
-export const LAYOUT_PRESETS: Record<LayoutPreset, {width: number; height: number}> = {
+export const LAYOUT_PRESETS: Partial<Record<LayoutPreset, {width: number; height: number}>> = {
   vertical: {width: 560, height: 820},
   horizontal: {width: 1440, height: 900},
-  sidebar: {width: 1440, height: 900},
-  console: {width: 1440, height: 900},
 };
 
 /** Work area and frame are physical pixels; preset content sizes are logical. */
