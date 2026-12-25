@@ -1910,8 +1910,8 @@ def _probe_via_curl(*, port: int, url: str, timeout: float) -> dict:
     management that resets python-urllib clients on fingerprint (seen live:
     `egress check` reported dead on an exit serving HTTP 200 at that moment).
     Same transport route_watcher's transparent probes already use. The
-    write-out line carries the HTTP status and total time; the response body
-    (first 4 KiB) feeds the reputation-block classification."""
+    write-out line carries the HTTP status, total time, and Retry-After; the
+    response body (first 4 KiB) feeds the reputation-block classification."""
     # Issue #64: validate at connection time, including what the name resolves
     # to right now, so imported/tampered config cannot aim curl at loopback,
     # LAN, link-local or metadata endpoints.
@@ -1923,7 +1923,7 @@ def _probe_via_curl(*, port: int, url: str, timeout: float) -> dict:
     command = [
         "curl", "--proxy", f"http://127.0.0.1:{port}", "--noproxy", "",
         "--silent", "--show-error", "--output", "-",
-        "--write-out", "\n%{http_code} %{time_total}",
+        "--write-out", "\n%{http_code} %{time_total}" + egress.CURL_HEADER_SEP + "%header{retry-after}",
         "--connect-timeout", f"{connect:g}", "--max-time", f"{float(timeout):g}",
         "--user-agent", egress_settings()["probe_user_agent"],
         url,
@@ -1935,21 +1935,7 @@ def _probe_via_curl(*, port: int, url: str, timeout: float) -> dict:
                 "error": _egress_error_text(exc), "block_reason": None}
     out = (result.stdout or b"").decode("utf-8", "replace")
     err = (result.stderr or b"").decode("utf-8", "replace")
-    status, latency_ms = 0, None
-    if "\n" in out:
-        body, tail = out.rsplit("\n", 1)
-        parts = tail.split()
-        if parts and parts[0].isdigit():
-            status = int(parts[0])
-            if len(parts) > 1:
-                try:
-                    latency_ms = round(float(parts[1]) * 1000.0, 2)
-                except ValueError:
-                    latency_ms = None
-        else:
-            body = out
-    else:
-        body = out
+    body, status, latency_ms, retry_after = egress.parse_curl_output(out)
     if status == 0:
         # No HTTP response: transport-level failure; curl's stderr says why
         # (exit 7 connect refused, 28 timeout, 35 SSL handshake, 56 read).
@@ -1965,6 +1951,7 @@ def _probe_via_curl(*, port: int, url: str, timeout: float) -> dict:
         "status": status,
         "error": error,
         "block_reason": block_reason,
+        "retry_after": retry_after,
     }
 
 
@@ -2012,6 +1999,7 @@ def probe_egress(*, port: int | None = None, url: str | None = None, timeout: fl
             "status": status,
             "error": error,
             "block_reason": block_reason,
+            "retry_after": egress.response_retry_after(response),
         }
     except Exception as exc:  # network errors are data, never a crash
         return {
@@ -2091,7 +2079,8 @@ def probe_profile(name: str, profile: Path, *, port: int | None = None,
         # it acts immediately (no fail_threshold wait, unlike connection
         # blips which can be transient handshake races).
         seconds = int(_providers.get(name, {}).get("cooldown_seconds", 60))
-        _apply_upstream_failure(name, profile, "429", seconds)
+        deadline = egress.parse_retry_after(result.get("retry_after"), now=time.time())
+        _apply_upstream_failure(name, profile, "429", seconds, deadline=deadline)
     elif not _defer_connection_cooldown:
         _cool_connection_failure(name, profile, record)
     return result["ok"], record
@@ -2247,7 +2236,8 @@ def check_egress_live(name: str, profile: Path, *, port: int | None = None,
         # skip the lane until the reset. Keepalive still sees "degraded" above
         # and never rotates on a throttle — this only steers future switches.
         seconds = int(_providers.get(name, {}).get("cooldown_seconds", 60))
-        _apply_upstream_failure(name, profile, "429", seconds)
+        deadline = egress.parse_retry_after(probe.get("retry_after"), now=time.time())
+        _apply_upstream_failure(name, profile, "429", seconds, deadline=deadline)
     elif (status == "dead" and not is_cooled_down(name, profile)
           and int(record.get("fails") or 0) >= int(egress_settings()["fail_threshold"])):
         # Connection-level death (no HTTP status, no TLS handshake): the exit
@@ -2416,7 +2406,8 @@ def _clear_cooldown(name: str, profile: Path) -> None:
     (ROOT / "state" / "cooldowns" / name / f"{profile.stem}.until").unlink(missing_ok=True)
 
 
-def _apply_upstream_failure(name: str, profile: Path | None, reason: str, cooldown_seconds: int) -> None:
+def _apply_upstream_failure(name: str, profile: Path | None, reason: str, cooldown_seconds: int,
+                            *, deadline: float | None = None) -> None:
     """rotate --reason: the CURRENT profile just failed upstream (429/503/
     timeout/1010...). Apply the configured error policy for the reason:
     cooldown (rotation skips until reset), exhaust (cooldown + an
@@ -2425,10 +2416,14 @@ def _apply_upstream_failure(name: str, profile: Path | None, reason: str, cooldo
     turn), or block (reputation block: rotation skips the exit entirely until
     the marker expires or --force). ``cooldown_seconds`` is the legacy per-
     provider rotate hint and is kept for call compatibility; policy seconds
-    are authoritative when configured."""
+    are authoritative when configured. ``deadline`` is an upstream-named
+    reset instant (epoch seconds) for a 429: it may only EXTEND the policy
+    duration, never shorten it, and an absent/invalid one changes nothing."""
     if profile is None:
         return
     action, seconds = policy_action(name, reason)
+    if reason == "429":
+        seconds = egress.extended_seconds(seconds, deadline, now=time.time())
     if action != "block" and _is_block_reason(reason):
         action = "block"  # 1010/403 text always blocks, matching the old rule
     mark_cooldown(name, profile, seconds)
@@ -4583,7 +4578,8 @@ def engine_reload(active_overrides: dict[str, Path] | None = None) -> int:
 
 
 def rotate(name: str, *, reason: str | None = None, force: bool = False, probe: bool = True,
-           to: str | None = None, automatic: bool = False) -> int:
+           to: str | None = None, automatic: bool = False,
+           deadline: float | None = None) -> int:
     """Switch to the next healthy profile for ``name``.
 
     - Egress-aware selection: cooled-down profiles are skipped as before, and
@@ -4603,6 +4599,9 @@ def rotate(name: str, *, reason: str | None = None, force: bool = False, probe: 
     - ``automatic`` marks a supervisor-triggered rotation. It is rejected in
       TUN mode so a mode change between the keepalive shell check and this
       controller call cannot reload the shared engine.
+    - ``deadline`` (with ``reason="429"``): the upstream-named reset instant
+      (epoch seconds). It may only EXTEND the 429 cooldown and exhaustion
+      marker beyond the configured policy, never shorten either.
     """
     if automatic and not _automatic_proxy_mode():
         return 3
@@ -4654,7 +4653,7 @@ def rotate(name: str, *, reason: str | None = None, force: bool = False, probe: 
                     and record.get("upstream_error") == "tls"
                     and record.get("tls_target") == hashlib.sha256(target.encode()).hexdigest()):
                 reason = "tls"
-        _apply_upstream_failure(name, current, reason, seconds)
+        _apply_upstream_failure(name, current, reason, seconds, deadline=deadline)
     elif current is not None and not is_cooled_down(name, current) and not force:
         mark_cooldown(name, current, seconds)
     if to is not None:

@@ -141,3 +141,22 @@ def test_router_build_uses_existing_provider_endpoints(tmp_path):
     router.current_mode = lambda: 'tun'
     with pytest.raises(ValueError, match='proxy mode only'):
         router.build_singbox_config()
+
+
+def test_selector_recovery_extends_hold_with_upstream_retry_after(monkeypatch, tmp_path):
+    import time
+    router = SimpleNamespace(
+        load_config=lambda: 0, MANUAL_OFF_FILE=tmp_path / 'off',
+        network_off_marker=lambda: tmp_path / 'network-off',
+        _automatic_proxy_mode=lambda: True, is_proxy_provider=lambda _: True,
+        _PROXY_PROFILE_STEM='proxy', rotate=Mock(), engine_reload=Mock(),
+        activate_fallback=Mock())
+    recovery = RouterRecovery(router, 'models.example')
+    state = {'now': 'one', 'all': ['one', 'two']}
+    controller = SimpleNamespace(options=options(), current=lambda: state.copy(),
+                                 select=lambda name: state.update(now=name))
+    monkeypatch.setattr(recovery, '_model_controller', lambda: controller)
+    before = time.monotonic()
+    assert recovery.recover(recovery.snapshot(), deadline=time.time() + 600)
+    # selector options cooldown is shorter than 600s; Retry-After extends it
+    assert recovery.model_exit_cooldowns['one'] >= before + 590

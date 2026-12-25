@@ -192,18 +192,24 @@ class RouterRecovery:
                 return self._snapshot() not in (None, current)
             return self.router._with_lock(apply, timeout=min(45, timeout)) is True
 
-    def recover(self, expected):
+    def recover(self, expected, deadline=None):
+        """Charge a 429 to the exit that served it and move the lane.
+
+        ``deadline`` is the upstream reset instant from ``Retry-After`` (epoch
+        seconds), when observed: it extends the exit's cooldown beyond the
+        policy duration, never shortens it, and an absent value keeps policy.
+        """
         with self.lock:
             controller = self._model_controller()
             if controller:
                 try:
-                    return self._recover_selector(controller, expected)
+                    return self._recover_selector(controller, expected, deadline=deadline)
                 except (OSError, ValueError):
                     log.warning("model selector control unavailable; shared engine unchanged")
                     return False
-            return self._recover_global(expected)
+            return self._recover_global(expected, deadline=deadline)
 
-    def _recover_selector(self, controller, expected):
+    def _recover_selector(self, controller, expected, *, deadline=None):
         with self.lock:
             if (not self.router._automatic_proxy_mode() or not expected
                     or self._snapshot() is None):
@@ -213,7 +219,9 @@ class RouterRecovery:
                 return True
             now = time.monotonic()
             epoch = int(time.time())
-            resolved, _source = egress.validated_deadline(getattr(self, "deadline", None), now=epoch)
+            if deadline is None:
+                deadline = getattr(self, "deadline", None)
+            resolved, _source = egress.validated_deadline(deadline, now=epoch)
             hold = controller.options["cooldown_seconds"]
             if resolved is not None:
                 hold = max(hold, resolved - epoch)
@@ -228,7 +236,7 @@ class RouterRecovery:
                     return True
             return False
 
-    def _recover_global(self, expected):
+    def _recover_global(self, expected, *, deadline=None):
         with self.lock:
             def apply():
                 current = self._snapshot()
@@ -250,10 +258,11 @@ class RouterRecovery:
                 if effective == "direct":
                     return False
                 if r.is_proxy_provider(effective):
-                    r._apply_upstream_failure(effective, r.proxy_profile_key(effective), "429", 60)
+                    r._apply_upstream_failure(effective, r.proxy_profile_key(effective), "429", 60,
+                                              deadline=deadline)
                     rotated = False
                 else:
-                    rotated = r.rotate(effective, reason="429") == 0
+                    rotated = r.rotate(effective, reason="429", deadline=deadline) == 0
                 if not rotated:
                     # Follow the live leaf, including nested provider fallbacks.
                     switched = False
@@ -506,6 +515,9 @@ class RelayHandler(BaseHTTPRequestHandler):
                     prefix = b""
                     failed_body = response.read(MAX_BODY + 1) if response.status == 429 else None
                     status = response.status
+                    # The upstream's own reset hint, captured while the 429
+                    # response is still open; absent on non-429s by definition.
+                    retry_after = response.getheader("Retry-After") if status == 429 else None
                     json_error_body = False
                     if status == 200 and self.command == "POST":
                         # Some Zen rejections arrive as raw JSON under HTTP 200,
@@ -549,7 +561,8 @@ class RelayHandler(BaseHTTPRequestHandler):
                         # Close rejected sockets before reloading the network engine.
                         response.close()
                         conn.close()
-                        if server.recovery.recover(exit_before):
+                        reset = egress.parse_retry_after(retry_after, now=time.time())
+                        if server.recovery.recover(exit_before, deadline=reset):
                             retries += 1
                             quota_retries += 1
                             log.info("free-model 429: exit changed; retry %d", retries)

@@ -62,3 +62,32 @@ def test_lru_key_prefers_oldest_and_treats_never_used_as_first():
     assert egress.lru_key({"last_ok_at": 100}) == 100
     assert egress.lru_key({"checked_at": 50}) == 50
     assert egress.lru_key({}) == 0
+
+
+def test_parse_retry_after_reads_delta_seconds_and_http_dates():
+    date = "Wed, 21 Oct 2015 07:28:00 GMT"
+    instant = 1445412480
+    now = instant - 3600
+    assert egress.parse_retry_after("120", now=now) == now + 120
+    assert egress.parse_retry_after(120, now=now) == now + 120
+    # an HTTP-date is an absolute instant, not a delta from now
+    assert egress.parse_retry_after(date, now=now) == instant
+
+
+def test_parse_retry_after_rejects_absent_malformed_and_untrustworthy_values():
+    now = 1_800_000_000
+    for value in (None, "", "   ", "tomorrow", "-1", "-90", True, False):
+        assert egress.parse_retry_after(value, now=now) is None
+    # digits are delta-seconds by definition: an epoch-looking value lands
+    # beyond the credibility horizon and falls back instead of parking forever
+    assert egress.parse_retry_after("1800000000", now=now) is None
+    # a past HTTP date names no future reset
+    assert egress.parse_retry_after("Wed, 21 Oct 2015 07:28:00 GMT", now=now) is None
+
+
+def test_extended_seconds_only_extends_within_horizon():
+    now = 1_800_000_000
+    assert egress.extended_seconds(900, now + 30, now=now) == 900
+    assert egress.extended_seconds(900, now + 31036, now=now) == 31036
+    assert egress.extended_seconds(900, now + egress.MAX_QUOTA_DEADLINE_SECONDS + 10, now=now) == 900
+    assert egress.extended_seconds(900, None, now=now) == 900
