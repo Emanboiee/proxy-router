@@ -643,6 +643,9 @@ def apply_presets(config_path, opencode=True, warp_roblox=True) -> dict:
         autodetect = {}
     autodetect.setdefault("enabled", True)
     data["autodetect"] = autodetect
+    # #286: keep the legacy roblox+reddit apply path's preset identity in sync
+    # with apply_preset_by_name (status and the tray read this key).
+    data["preset"] = "default"
     _atomic_write_config(config_path, data)
     return {"added": added}
 

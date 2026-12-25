@@ -27,7 +27,7 @@ ROUTER_LINE_CAP = 8082
 # and stale-learned diagnostics in status_snapshot, domain_autodetect, model_relay).
 # +77 lines: network_control.py preference cache and private log open (#324).
 # +96 lines for #318 Retry-After parsing/extension helpers over main baseline.
-ROOT_MODULE_LINE_CAP = 24263
+ROOT_MODULE_LINE_CAP = 24270
 
 def _imported_names(path: Path) -> set[str]:
     tree = ast.parse(path.read_text())

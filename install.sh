@@ -69,7 +69,7 @@ install_runtime() {
   # Bundled defaults must live in the release dir too, not only the prefix:
   # the prefix copy is created once by copy_missing_tree, but setup_tui and
   # selective-TUN ruleset resolution read them relative to the running ROOT.
-  for dir in guides rulesets presets; do
+  for dir in guides rulesets presets tools; do
     if [ -d "$SCRIPT_DIR/$dir" ]; then
       cp -R "$SCRIPT_DIR/$dir" "$dest/$dir"
     fi

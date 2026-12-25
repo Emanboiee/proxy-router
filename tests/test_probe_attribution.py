@@ -137,6 +137,7 @@ def test_tun_build_carries_no_probe_path(tmp_path):
     _park(router, "warp", "proton")
     router.current_mode = lambda: "tun"  # after mock_wireguard's proxy stub
     router.MODE_FILE.write_text("tun")
+    router._bounded_getaddrinfo = lambda host, port, timeout=3.0: ["203.0.113.7"]
 
     config, _selected = router.build_singbox_config()
 

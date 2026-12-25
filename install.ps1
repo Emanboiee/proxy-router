@@ -33,7 +33,7 @@ Copy-Item (Join-Path $ScriptDir 'install.ps1') -Destination $Dest -Force
 
 # Examples and bundled data are defaults. Preserve any user-customized file
 # already present in the destination on an installer rerun.
-foreach ($Directory in @('examples', 'guides', 'presets', 'rulesets')) {
+foreach ($Directory in @('examples', 'guides', 'presets', 'rulesets', 'tools')) {
   $SourceDirectory = Join-Path $ScriptDir $Directory
   if (Test-Path -LiteralPath $SourceDirectory -PathType Container) {
     # Create the destination here, not from a fixed list: any optional

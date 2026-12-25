@@ -633,9 +633,10 @@ every click shells out to `router.py`, so rotation ownership, cooldowns, and
 keepalive semantics stay exactly where they are.
 
 The Tauri dashboard publishes an atomic tray-owner lease under
-`state/dashboard-owns-tray.json` and refreshes it every 15 seconds. The Python
-tray stays resident but hides its icon while that lease is fresh; it shows the
-icon again after a clean dashboard quit or when the lease expires after a crash.
+`state/dashboard-owns-tray.json` every 15 seconds (a heartbeat, not a poll-time
+write). The Python tray stays resident but hides its icon while that lease is
+fresh; it shows the icon again after a clean dashboard quit or when the lease
+expires after a crash.
 
 The tray needs two GUI dependencies beyond the stdlib-only core:
 
@@ -686,8 +687,9 @@ examples/install-tray.sh --remove   # unload + remove ~/Library/LaunchAgents/com
 ### One tray at a time (dashboard app vs tray agent)
 
 Run the Python tray normally to coordinate with the Tauri dashboard. The
-dashboard publishes `state/dashboard-owns-tray.json` every 15 seconds. Python
-stays resident and hides its icon while that lease is fresh. Clean quit removes
+dashboard publishes `state/dashboard-owns-tray.json` every 15 seconds via its
+tray-owner heartbeat. Python stays resident and hides its icon while that lease
+is fresh. Clean quit removes
 the lease; after a crash, Python reveals its icon when the 60-second lease expires.
 Installing an app bundle alone does not hide the Python tray.
 
