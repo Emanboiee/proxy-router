@@ -100,3 +100,5 @@ jobs:
         run: python -m pytest tests -q --randomly-seed=58
       - name: Full pytest suite (seed 5800)
         run: python -m pytest tests -q --randomly-seed=5800
+      - name: Node gateway tests
+        run: node --test tests/codex_gateway.test.mjs
