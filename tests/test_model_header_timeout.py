@@ -28,10 +28,12 @@ def header_path(monkeypatch):
 
         def do_POST(self):
             attempts.append(self.rfile.read(int(self.headers["Content-Length"])))
-            header_delay, body_delay = delays.pop(0)
+            entry = delays.pop(0)
+            header_delay, body_delay = entry[:2]
+            status = entry[2] if len(entry) > 2 else 200
             time.sleep(header_delay)
             with contextlib.suppress(OSError):
-                self.send_response(200)
+                self.send_response(status)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Content-Length", str(len(result)))
                 self.end_headers()
@@ -71,6 +73,7 @@ def header_path(monkeypatch):
             conn.close()
             return None
         response = conn.getresponse()
+        request.last_headers = {key.lower(): value for key, value in response.getheaders()}
         output = response.status, response.read(), response.getheader("X-Proxy-Router-Retries")
         conn.close()
         return output
@@ -103,6 +106,18 @@ def test_hanging_headers_rotate_before_retry_window_without_replaying_output(hea
     assert tunnels == [("model.test", 443)] * 2
     assert "SECRET-PROMPT" not in caplog.text
     assert "SECRET-TOKEN" not in caplog.text
+
+
+def test_header_timeout_retry_shares_the_transport_retry_counter(header_path):
+    """A header-timeout re-attempt spends the same transport budget as a 5xx."""
+    request, delays, attempts, recovery, relay, _, _ = header_path
+    relay.transport_retries = 1
+    delays.extend([(0.2, 0), (0, 0, 503)])
+    assert request()[0] == 503
+    assert len(attempts) == 2
+    recovery.recover_transport.assert_called_once()
+    assert request.last_headers["x-proxy-router-transport-retries"] == "1"
+    assert request.last_headers["x-proxy-router-retry-exhausted"] == "transport"
 
 
 def test_delayed_headers_restore_longer_stream_idle_timeout(header_path):
