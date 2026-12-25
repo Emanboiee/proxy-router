@@ -594,14 +594,22 @@ html[data-layout="compact"][data-scheme="light"]:has(.polished-preview) {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding: 0 10px;
-  height: 0;
-  min-height: 0;
+  padding: 0 10px !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin-bottom: -14px;
   overflow: visible;
   border-bottom: 0;
   background: transparent;
 }
 :root[data-layout="compact"] .topbar > *:not(#expand-app) { display: none !important; }
+:root[data-layout="compact"] #expand-app {
+  position: fixed;
+  top: 6px;
+  right: 12px;
+  z-index: 30;
+}
 :root[data-layout="console"] #collapse-app { display: none !important; }
 :root[data-layout="compact"] main {
   flex: 1;
@@ -617,7 +625,8 @@ html[data-layout="compact"] { background: #000; }
 :root[data-layout="compact"] .nord-board { display: block; }
 :root[data-layout="compact"] .right-col { display: none; }
 
-:root[data-layout="compact"] .hero.nord-hero { height: auto; padding: 16px 18px; gap: 10px; border: 1px solid #2a2a2c; background: #0c0c0d; width: min(100%, 480px); margin-inline: auto; border-radius: 14px; }
+:root[data-layout="compact"] .hero.nord-hero { height: auto; padding: 16px 18px 16px; gap: 10px;
+  padding-top: 50px; border: 1px solid #2a2a2c; background: #0c0c0d; width: min(100%, 480px); margin-inline: auto; border-radius: 14px; }
 :root[data-layout="compact"] .nord-hero-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 :root[data-layout="compact"] .nord-place { display: flex; align-items: center; gap: 12px; min-width: 0; }
 :root[data-layout="compact"] .nord-flag-lg { width: 48px; height: 48px; }
