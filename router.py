@@ -7371,6 +7371,7 @@ def main() -> int:
     relay.add_argument("--timeout", type=int, default=180, help="upstream stream idle timeout in seconds")
     relay.add_argument("--header-timeout", type=float, default=25, help="per-attempt response-header budget in seconds (default 25)")
     relay.add_argument("--retry-window", type=int, default=180, help="bounded recovery window in seconds")
+    relay.add_argument("--transport-retries", type=int, default=3, help="max same-exit retries for 502/503/504 with backoff (default 3)")
     relay.add_argument("--free-model", action="append", default=[], help="additional free model ID (repeatable)")
     autodetect = sub.add_parser("autodetect", help="discover routed web-app dependency hostnames")
     autodetect.add_argument("source", nargs="?", default="twitch",
@@ -7861,7 +7862,8 @@ def main() -> int:
     if args.cmd == "model-relay":
         if not 1 <= args.port <= 65535 or args.port == _port:
             return fail("model-relay port must be valid and differ from the proxy listener")
-        if not 0 <= args.max_retries <= 64 or args.timeout < 1 or args.retry_window < 1:
+        if (not 0 <= args.max_retries <= 64 or not 0 <= args.transport_retries <= 16
+                or args.timeout < 1 or args.retry_window < 1):
             return fail("invalid model-relay retry or timeout limit")
         from model_relay import serve
         try:

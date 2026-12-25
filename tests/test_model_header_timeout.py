@@ -28,10 +28,12 @@ def header_path(monkeypatch):
 
         def do_POST(self):
             attempts.append(self.rfile.read(int(self.headers["Content-Length"])))
-            header_delay, body_delay = delays.pop(0)
+            entry = delays.pop(0)
+            header_delay, body_delay = entry[:2]
+            status = entry[2] if len(entry) > 2 else 200
             time.sleep(header_delay)
             with contextlib.suppress(OSError):
-                self.send_response(200)
+                self.send_response(status)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Content-Length", str(len(result)))
                 self.end_headers()
@@ -71,6 +73,7 @@ def header_path(monkeypatch):
             conn.close()
             return None
         response = conn.getresponse()
+        request.last_headers = {key.lower(): value for key, value in response.getheaders()}
         output = response.status, response.read(), response.getheader("X-Proxy-Router-Retries")
         conn.close()
         return output
@@ -85,10 +88,17 @@ def header_path(monkeypatch):
 
 def test_hanging_headers_rotate_before_retry_window_without_replaying_output(header_path, caplog):
     request, delays, attempts, recovery, relay, result, tunnels = header_path
+    # Widen the window so a loaded runner can never let the retry deadline
+    # (not the 0.05s header budget) decide the outcome.
+    relay.retry_window = 2
+    relay.timeout = 2
     delays.extend([(0.2, 0), (0, 0)])
     started = time.monotonic()
     assert request() == (200, result, "1")
-    assert time.monotonic() - started < 0.3
+    # Two attempts, each cut at the header budget, finish in ~0.1s. One
+    # second keeps a wide scheduling margin while still failing if the relay
+    # waits out the retry window instead of rotating early.
+    assert time.monotonic() - started < 1
     assert len(attempts) == 2
     assert attempts[0] == attempts[1]
     recovery.recover_transport.assert_called_once()
@@ -96,6 +106,18 @@ def test_hanging_headers_rotate_before_retry_window_without_replaying_output(hea
     assert tunnels == [("model.test", 443)] * 2
     assert "SECRET-PROMPT" not in caplog.text
     assert "SECRET-TOKEN" not in caplog.text
+
+
+def test_header_timeout_retry_shares_the_transport_retry_counter(header_path):
+    """A header-timeout re-attempt spends the same transport budget as a 5xx."""
+    request, delays, attempts, recovery, relay, _, _ = header_path
+    relay.transport_retries = 1
+    delays.extend([(0.2, 0), (0, 0, 503)])
+    assert request()[0] == 503
+    assert len(attempts) == 2
+    recovery.recover_transport.assert_called_once()
+    assert request.last_headers["x-proxy-router-transport-retries"] == "1"
+    assert request.last_headers["x-proxy-router-retry-exhausted"] == "transport"
 
 
 def test_delayed_headers_restore_longer_stream_idle_timeout(header_path):
@@ -115,13 +137,19 @@ def test_delayed_headers_restore_longer_stream_idle_timeout(header_path):
 def test_failed_headers_close_and_bound_attempts(header_path, available):
     request, delays, attempts, recovery, relay, _, _ = header_path
     recovery.recover_transport.return_value = available
+    # Widen the window so the attempt count is bounded by max_retries, not by
+    # a retry deadline a loaded runner can cross mid-test.
+    relay.retry_window = 2
+    relay.timeout = 2
     delays.extend([(0.2, 0)] * 3)
     started = time.monotonic()
     status, body, _ = request()
     assert status == 504
     assert json.loads(body)["error"]["code"] == "upstream_header_timeout"
     assert len(attempts) == (3 if available else 1)
-    assert time.monotonic() - started < 0.3
+    # Three header-budget waits worst case (~0.15s) still finish well inside
+    # one second; the bound catches an unbounded retry loop, not scheduling.
+    assert time.monotonic() - started < 1
 
 
 def test_remaining_window_caps_a_single_header_wait(header_path):
