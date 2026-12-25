@@ -2,7 +2,7 @@ import {resizeNativeWindow} from './window-layout';
 import {installWebSelects, syncWebSelects} from './web-select';
 import {applyDashboardPalette, polishDashboard} from './dashboard-polish';
 import {connectionControls, countryInventory, countryList, nordLocationsList} from './server-controls';
-import {flagImage, globeIcon} from './icons';
+import {flagImage, globeIcon, expandIcon, collapseIcon} from './icons';
 import {WORLD_PATHS} from './world-paths';
 import './tokens.css';
 import './style.css';
@@ -80,7 +80,7 @@ const accents: { id: Accent; name: string; colour: string }[] = [
   { id: 'moss', name: 'Moss', colour: '#a8ddb0' }, { id: 'iris', name: 'Iris', colour: '#c9b7ff' },
 ];
 
-app.innerHTML = `<aside class="rail"><header><img class="rail-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="32" height="32" decoding="async"><strong>proxy router</strong><button id="menu" aria-expanded="false" aria-controls="nav">Menu</button></header><nav id="nav" aria-label="Primary">${pages.map(item => `<a href="#${item.toLowerCase()}"><span class="nav-label" data-label="${item}" data-console-label="${consoleNavLabel(item)}">${item}</span></a>`).join('')}</nav><div class="rail-status"><span class="status-dot" aria-hidden="true"></span><span id="rail-status">Local controller</span></div></aside><div class="workspace"><div class="topbar" role="banner"><a class="console-crumb" href="#home" aria-label="Home"><img class="crumb-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="26" height="26" decoding="async"><span class="crumb-text">Proxy Router <span class="crumb-sep">/</span> <span id="crumb-page">Overview</span></span></a><span class="view-heading" aria-hidden="true"><span id="view-breadcrumb" class="eyebrow">Overview</span><span id="view-title">Home</span></span><span id="page-label">Home</span><span class="topbar-actions"><span class="badge" id="prototype-badge">Local prototype</span><span id="toast" role="status" aria-live="polite"></span></span></div><main id="main" tabindex="-1"></main><footer><span>Local data · router changes stay behind the controller</span><button id="preview" type="button">Preview states</button></footer></div><dialog id="preview-dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title">Preview a connection state</h2><p>These examples review the interface. They do not change your network or VPN.</p><label for="scenario">Connection state</label><select id="scenario">${states.map(item => `<option value="${item}">${copy[item][0]}</option>`).join('')}</select><div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button value="apply" class="primary">Show preview</button></div></form></dialog><dialog id="import-dialog" aria-labelledby="import-title"><form id="import-form" method="dialog"><h2 id="import-title">Import a profile</h2><p>Paste a proxy-router profile export. It is saved locally on this computer.</p><label for="profile-json">Profile JSON</label><textarea id="profile-json" rows="8" required placeholder="Profile export JSON"></textarea><div class="dialog-actions"><button value="cancel">Cancel</button><button value="import" class="primary">Import profile</button></div></form></dialog><dialog id="profile-dialog" aria-labelledby="profile-dialog-title"></dialog><dialog id="provider-dialog" aria-labelledby="provider-dialog-title"></dialog>`;
+app.innerHTML = `<aside class="rail"><header><img class="rail-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="32" height="32" decoding="async"><strong>proxy router</strong><button id="menu" aria-expanded="false" aria-controls="nav">Menu</button></header><nav id="nav" aria-label="Primary">${pages.map(item => `<a href="#${item.toLowerCase()}"><span class="nav-label" data-label="${item}" data-compact-label="${consoleNavLabel(item)}" data-console-label="${consoleNavLabel(item)}">${item}</span></a>`).join('')}</nav><div class="rail-status"><span class="status-dot" aria-hidden="true"></span><span id="rail-status">Local controller</span></div></aside><div class="workspace"><div class="topbar" role="banner"><button type="button" id="expand-app" data-action="expand-app" aria-label="Expand to full app" title="Expand to full app">${expandIcon}</button><button type="button" id="collapse-app" data-action="collapse-app" aria-label="Back to compact view" title="Back to compact view" hidden>${collapseIcon}</button><a class="console-crumb" href="#home" aria-label="Home"><img class="crumb-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="26" height="26" decoding="async"><span class="crumb-text">Proxy Router <span class="crumb-sep">/</span> <span id="crumb-page">Overview</span></span></a><span class="view-heading" aria-hidden="true"><span id="view-breadcrumb" class="eyebrow">Overview</span><span id="view-title">Home</span></span><span id="page-label">Home</span><span class="topbar-actions"><span class="badge" id="prototype-badge">Local prototype</span><span id="toast" role="status" aria-live="polite"></span></span></div><main id="main" tabindex="-1"></main><footer><span>Local data · router changes stay behind the controller</span><button id="preview" type="button">Preview states</button></footer></div><dialog id="preview-dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title">Preview a connection state</h2><p>These examples review the interface. They do not change your network or VPN.</p><label for="scenario">Connection state</label><select id="scenario">${states.map(item => `<option value="${item}">${copy[item][0]}</option>`).join('')}</select><div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button value="apply" class="primary">Show preview</button></div></form></dialog><dialog id="import-dialog" aria-labelledby="import-title"><form id="import-form" method="dialog"><h2 id="import-title">Import a profile</h2><p>Paste a proxy-router profile export. It is saved locally on this computer.</p><label for="profile-json">Profile JSON</label><textarea id="profile-json" rows="8" required placeholder="Profile export JSON"></textarea><div class="dialog-actions"><button value="cancel">Cancel</button><button value="import" class="primary">Import profile</button></div></form></dialog><dialog id="profile-dialog" aria-labelledby="profile-dialog-title"></dialog><dialog id="provider-dialog" aria-labelledby="provider-dialog-title"></dialog>`;
 const main = document.querySelector<HTMLElement>('#main')!;
 const previewDialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!;
 const importDialog = document.querySelector<HTMLDialogElement>('#import-dialog')!;
@@ -353,7 +353,7 @@ function consoleHomePage(): string {
   return `<section class="page-section console-page" data-state="${previewState}">
     <div class="console-head">
       <h1 class="console-title" tabindex="-1">${esc(title)}</h1>
-      <div class="console-head-actions"><a class="console-routes-link" href="#profiles">Routes →</a><div class="console-profile-picker" data-profile-picker><button type="button" role="combobox" class="select-trigger" data-profile-trigger aria-label="Select profile" aria-haspopup="listbox" aria-expanded="false" aria-controls="console-profile-options"><span class="select-value">${esc(profile.name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="console-profile-options" role="listbox" aria-label="Profiles" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></div></div>
+      <div class="console-head-actions"><button type="button" class="console-collapse-btn" data-action="collapse-app" aria-label="Back to compact view" title="Back to compact view">${collapseIcon}</button><a class="console-routes-link" href="#profiles">Routes →</a><div class="console-profile-picker" data-profile-picker><button type="button" role="combobox" class="select-trigger" data-profile-trigger aria-label="Select profile" aria-haspopup="listbox" aria-expanded="false" aria-controls="console-profile-options"><span class="select-value">${esc(profile.name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="console-profile-options" role="listbox" aria-label="Profiles" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></div></div>
     </div>
     <div class="nord-board">
       <section class="card hero nord-hero" aria-label="Connection">
@@ -532,7 +532,7 @@ function consoleCountryHero(): string {
         <span class="hero-flag nord-flag-lg" aria-hidden="true">${flag}</span>
         <div class="nord-place-copy">
           <span class="nord-conn-line"><span class="nord-dot ${connected ? 'is-on' : ''}" aria-hidden="true"></span>${statusText}</span>
-          <h2 class="hero-country-name">${esc(name)}</h2>
+          <h1 class="hero-country-name">${esc(name)}</h1>
           <p class="hero-country-sub">${esc(serverLine)}</p>
         </div>
       </div>
@@ -1017,10 +1017,10 @@ function settingsPage(): string {
 }
 
 function appearancePage(): string {
-  const layoutPresets = (['console', 'sidebar', 'vertical', 'horizontal'] as LayoutPreset[]).map(item => {
+  const layoutPresets = (['compact', 'console', 'sidebar', 'vertical', 'horizontal'] as LayoutPreset[]).map(item => {
     const selected = snapshot.theme.layout === item;
-    const name = item === 'console' ? 'Console' : item === 'sidebar' ? 'Sidebar' : item === 'vertical' ? 'Vertical' : 'Horizontal';
-    const note = item === 'console' ? 'Signal Console: instrument-style status, routes, and activity.' : item === 'sidebar' ? 'Persistent side navigation with a focused overview.' : item === 'vertical' ? 'Stacked controls for a narrow window.' : 'Side-by-side controls for a wide window.';
+    const name = item === 'compact' ? 'Compact' : item === 'console' ? 'Console' : item === 'sidebar' ? 'Sidebar' : item === 'vertical' ? 'Vertical' : 'Horizontal';
+    const note = item === 'compact' ? 'Just the country selector and Connect button. Expand for the full app.' : item === 'console' ? 'Signal Console: instrument-style status, routes, and activity.' : item === 'sidebar' ? 'Persistent side navigation with a focused overview.' : item === 'vertical' ? 'Stacked controls for a narrow window.' : 'Side-by-side controls for a wide window.';
     return `<button type='button' class='layout-preset ${selected ? 'selected' : ''}' data-action='theme-layout' data-layout='${item}' aria-pressed='${selected}'><strong>${name}</strong><small>${note}</small></button>`;
   }).join('');
   const schemeOptions = (['system', 'light', 'dark'] as Scheme[]).map(item => `<option value='${item}' ${snapshot.theme.scheme === item ? 'selected' : ''}>${item[0].toUpperCase() + item.slice(1)}</option>`).join('');
@@ -1044,13 +1044,24 @@ function render(options?: { background?: boolean }): void {
   app.dataset.state = previewState;
   app.dataset.page = page.toLowerCase();
   if (!isTauri() && lastTrayState !== previewState) { lastTrayState = previewState; setTrayStatus(previewState); }
-  const consoleLayout = snapshot.theme.layout === 'console';
+  const consoleLayout = snapshot.theme.layout === 'console' || snapshot.theme.layout === 'compact';
   document.querySelector('#page-label')!.textContent = page;
   document.querySelector('#view-breadcrumb')!.textContent = page === 'Home' ? 'Overview' : 'Proxy Router';
   document.querySelector('#view-title')!.textContent = page;
   document.querySelector('#crumb-page')!.textContent = consoleLayout ? consoleNavLabel(page) : page === 'Home' ? 'Overview' : page;
   document.title = `${page} — Proxy router`;
   document.querySelector('#rail-status')!.textContent = busy ? 'Saving…' : previewState === 'failed' ? 'Controller unavailable' : `${previewState[0].toUpperCase()}${previewState.slice(1)}`;
+  menu.setAttribute('aria-expanded', 'false');
+  const expandBtn = document.querySelector<HTMLButtonElement>('#expand-app');
+  if (expandBtn) {
+    expandBtn.hidden = snapshot.theme.layout !== 'compact';
+    expandBtn.innerHTML = expandIcon;
+  }
+  const collapseBtn = document.querySelector<HTMLButtonElement>('#collapse-app');
+  if (collapseBtn) {
+    collapseBtn.hidden = snapshot.theme.layout !== 'console';
+    collapseBtn.innerHTML = collapseIcon;
+  }
   const nav = document.querySelector<HTMLElement>('#nav')!;
   nav.querySelectorAll<HTMLAnchorElement>('a').forEach(link => {
     const current = link.hash === `#${page.toLowerCase()}`;
@@ -1098,7 +1109,7 @@ function render(options?: { background?: boolean }): void {
         pickerFocusSelector = `[data-action="${CSS.escape(activeInside.dataset.action)}"]`
           + (activeInside.dataset.country !== undefined ? `[data-country="${CSS.escape(activeInside.dataset.country)}"]` : '');
       }
-      const prevArcStroke = snapshot.theme.layout === 'console'
+      const prevArcStroke = consoleLayout
         ? (main.querySelector('.power .arc') ? getComputedStyle(main.querySelector('.power .arc')!).stroke : null)
         : null;
       main.innerHTML = markup;
@@ -1137,7 +1148,7 @@ function render(options?: { background?: boolean }): void {
   polishDashboard({page, desktop:isTauri(), snapshot, config:engineConfig, configUnavailable:engineConfigUnavailable, status:livePayload});
   syncWebSelects(app);
   applyTheme();
-  if (snapshot.theme.layout === 'console') hydrateConsoleLogos(main, isTauri());
+  if (consoleLayout) hydrateConsoleLogos(main, isTauri());
 }
 
 function resetMainScroll(): void {
@@ -1443,6 +1454,12 @@ app.addEventListener('click', event => {
       }
       await perform(() => action === 'connect' ? controller.connect() : action === 'disconnect' ? controller.disconnect() : controller.reconnect());
     })().catch(error => { busy = false; engineActionLabel = ''; render(); announce(String(error)); });
+  }
+  else if (action === 'expand-app' || action === 'collapse-app') {
+    const next = action === 'expand-app' ? 'console' : 'compact';
+    menu.setAttribute('aria-expanded', 'false');
+    void perform(() => controller.updateTheme({ layout: next }));
+    announce(next === 'console' ? 'Full app opened' : 'Compact view restored');
   }
   else if (action === 'toggle-map-cluster') {
     const key = target.dataset.cluster ?? '';

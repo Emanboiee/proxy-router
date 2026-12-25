@@ -1,6 +1,15 @@
 import {test, expect} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
+// The dashboard now opens in Compact by default; expand for full-app specs.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'console'); } catch {}
+  });
+});
+
+
+
 test('Overview country selector pins a provider to Singapore and back to automatic', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   await page.addInitScript(() => {

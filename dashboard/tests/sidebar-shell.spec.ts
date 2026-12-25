@@ -1,6 +1,15 @@
 import {test, expect} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
+// The dashboard now opens in Compact by default; expand to the full Console
+// app for legacy specs that navigate the full chrome.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'console'); } catch {}
+  });
+});
+
+
 /**
  * Iteration 1 — port the frozen prototype's strongest screen: the persistent
  * side-nav shell + focused Overview. The shell is a new `sidebar` layout preset

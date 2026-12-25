@@ -48,6 +48,7 @@ test('world map clusters nearby countries and pins a country from the cluster me
   });
 
   await page.goto('/');
+  await page.getByRole('button', {name: 'Expand to full app'}).click();
   await expect(page.locator('html')).toHaveAttribute('data-layout', 'console');
 
   // No country polygon may jump across the antimeridian (that drew a streak

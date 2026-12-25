@@ -1,6 +1,15 @@
 import {test, expect} from '@playwright/test';
 import {fitWindowLayout} from '../src/window-layout';
 
+// The dashboard now opens in Compact by default; expand to the full Console
+// app for legacy specs that navigate the full chrome.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'compact'); } catch {}
+  });
+});
+
+
 test('native presets account for Retina scaling, window frame, and usable display area', () => {
   const area = {x: -2560, y: 48, width: 2560, height: 1392};
   const current = {x: -2500, y: 80, width: 1800, height: 1200};
@@ -50,13 +59,14 @@ test('desktop startup and persisted preset changes resize the native window once
   });
   await page.goto('/#appearance');
   await expect.poll(() => page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes.length)).toBe(1);
-  await page.locator('[data-layout="vertical"]').click();
+  expect(await page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes[0])).toMatchObject({size:{type:'Logical',width:380,height:720}});
+  await page.locator('button[data-layout="vertical"]').click();
   await expect.poll(() => page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes.length)).toBe(2);
   expect(await page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes.at(-1))).toMatchObject({size:{type:'Logical',width:560,height:820}});
   await page.reload();
   await expect.poll(() => page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes.length)).toBe(1);
-  expect(await page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes[0])).toMatchObject({size:{type:'Logical',width:560,height:820}});
-  await page.locator('[data-layout="horizontal"]').click();
+  expect(await page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes[0])).toMatchObject({size:{type:'Logical',width:380,height:720}});
+  await page.locator('button[data-layout="horizontal"]').click();
   await expect.poll(() => page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes.length)).toBe(2);
   expect(await page.evaluate(() => (window as unknown as {__sizes: unknown[]}).__sizes.at(-1))).toMatchObject({size:{type:'Logical',width:1440,height:900}});
 });

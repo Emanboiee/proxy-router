@@ -9,7 +9,7 @@ export type FallbackMode = 'direct' | 'retry' | 'block';
 export type Scheme = 'system' | 'light' | 'dark';
 export type Accent = 'signal' | 'ocean' | 'moss' | 'iris';
 export type Density = 'compact' | 'comfortable';
-export type LayoutPreset = 'vertical' | 'horizontal' | 'sidebar' | 'console';
+export type LayoutPreset = 'vertical' | 'horizontal' | 'sidebar' | 'console' | 'compact';
 export type MotionSpeed = 'slow' | 'normal' | 'fast';
 export type ProviderStartup = { mode: 'external' | 'warp' | 'command'; command?: string };
 export type ProviderKind = 'warp' | 'proton' | 'wireguard' | 'socks5' | 'tailscale' | 'custom';
@@ -105,7 +105,7 @@ const defaultState: Snapshot = {
     { id: 'wireguard', name: 'WireGuard', kind: 'wireguard', status: 'degraded', latency: 112, server: 'wg-no-free-9', servers: ['wg-no-free-9', 'wg-no-free-12'] },
   ],
   settings: { launchAtLogin: false, closeToTray: true, disconnectOnNetworkLoss: true, autoSwitch: true, switchAfterErrors: 5, proxyPort: 2080, fullTunnel: false, logLevel: 'normal', tailscale: { mode: 'pause-tailscale' } },
-  theme: { scheme: 'dark', accent: 'signal', density: 'compact', layout: 'console', contrast: 'standard', motionSpeed: 'normal', reducedMotion: false },
+  theme: { scheme: 'dark', accent: 'signal', density: 'compact', layout: 'compact', contrast: 'standard', motionSpeed: 'normal', reducedMotion: false },
   logs: ['Dashboard ready', 'Profile “School access” selected', 'Selective routing is active'], lastAction: 'Ready',
 };
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
@@ -131,7 +131,7 @@ export class LocalController {
   constructor() {
     const saved = readStored(STORAGE_KEY);
     const chosenLayout = readStored(LAYOUT_CHOICE_KEY);
-    const validChoice = chosenLayout === 'vertical' || chosenLayout === 'horizontal' || chosenLayout === 'sidebar' || chosenLayout === 'console';
+    const validChoice = chosenLayout === 'vertical' || chosenLayout === 'horizontal' || chosenLayout === 'sidebar' || chosenLayout === 'console' || chosenLayout === 'compact';
     try {
       const initial = saved ? this.validate(JSON.parse(saved)) : clone(defaultState);
       if (validChoice) initial.theme.layout = chosenLayout as LayoutPreset;
@@ -153,7 +153,7 @@ export class LocalController {
     // Default the dashboard to the newer Console UI once; a layout the user
     // explicitly picked in Appearance is remembered from then on.
     const chosenLayout = readStored(LAYOUT_CHOICE_KEY);
-    const layout = chosenLayout === 'vertical' || chosenLayout === 'horizontal' || chosenLayout === 'sidebar' || chosenLayout === 'console'
+    const layout = chosenLayout === 'vertical' || chosenLayout === 'horizontal' || chosenLayout === 'sidebar' || chosenLayout === 'console' || chosenLayout === 'compact'
       ? chosenLayout as LayoutPreset
       : defaultState.theme.layout;
     return { ...clone(defaultState), ...clone(candidate), profiles, settings: { ...clone(defaultState.settings), ...candidate.settings, tailscale: { mode: savedTailscale?.mode ?? defaultState.settings.tailscale.mode } }, theme: { ...clone(defaultState.theme), ...candidate.theme, layout } };
