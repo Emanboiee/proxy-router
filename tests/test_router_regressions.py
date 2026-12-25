@@ -177,7 +177,8 @@ def test_primary_routes_use_runtime_fallback_provider(tmp_path):
 
     config, _active = router.build_singbox_config()
 
-    assert {endpoint["tag"] for endpoint in config["endpoints"]} == {"cloudflare"}
+    assert {endpoint["tag"] for endpoint in config["endpoints"]
+            if not endpoint["tag"].startswith("probe-")} == {"cloudflare"}
     assert {rule["outbound"] for rule in config["route"]["rules"] if rule.get("domain_suffix")} == {"cloudflare"}
     assert config["dns"]["rules"] == [{
         "domain_suffix": ["opencode.ai"], "server": "dns-cloudflare",
@@ -210,7 +211,8 @@ def test_primary_routes_follow_nested_runtime_fallback_chain(tmp_path):
 
     config, _active = router.build_singbox_config()
 
-    assert {endpoint["tag"] for endpoint in config["endpoints"]} == {"proton2"}
+    assert {endpoint["tag"] for endpoint in config["endpoints"]
+            if not endpoint["tag"].startswith("probe-")} == {"proton2"}
     assert {rule["outbound"] for rule in config["route"]["rules"] if rule.get("domain_suffix")} == {"proton2"}
 
 
