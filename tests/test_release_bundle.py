@@ -75,7 +75,7 @@ class ReleaseBundleSourceTests(unittest.TestCase):
         for label, text in manifests.items():
             names = re.findall(r"\b([A-Za-z_][A-Za-z0-9_-]*\.py)\b", text)
             for name in sorted(set(names)):
-                if (ROOT / "tests" / name).is_file():
+                if (ROOT / "tests" / name).is_file() or (ROOT / "tools" / name).is_file():
                     continue
                 self.assertTrue(
                     (ROOT / name).is_file(),
@@ -112,6 +112,18 @@ class ReleaseBundleSourceTests(unittest.TestCase):
                 if label == "install.ps1" and skip_windows:
                     continue
                 self.assertIn(f"{name}.py", text, f"{name}.py missing from {label}")
+
+    def test_ipv6_proxy_tool_is_shipped_by_every_manifest(self):
+        """#312: a loopback-only hardening fix must ship, not sit unshipped."""
+        self.assertTrue((ROOT / "tools/ipv6_proxy.py").is_file())
+        for label, text in {
+            "assemble-release-bundle.sh": ASSEMBLY_HELPER.read_text(),
+            "install.sh": (ROOT / "install.sh").read_text(),
+            "install.ps1": (ROOT / "install.ps1").read_text(),
+            "release source archive": (ROOT / ".github/workflows/release.yml").read_text(),
+        }.items():
+            self.assertIn("tools", text, f"tools/ missing from {label}")
+        self.assertIn("ipv6_proxy.py", ASSEMBLY_HELPER.read_text())
 
     def test_every_root_mjs_is_listed_by_every_manifest(self):
         """Node runtime files are invisible to the Python import derivation.

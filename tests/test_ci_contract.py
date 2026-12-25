@@ -1,6 +1,8 @@
 """Semantic CI/config contract for issue #58."""
 from pathlib import Path
 
+import re
+
 import yaml
 
 
@@ -56,6 +58,33 @@ def test_all_workflows_pin_the_pytest_random_seeds():
             assert any(seed in line for seed in seeds), (
                 f"{name} full-suite run is not seed-pinned: {line.strip()}"
             )
+
+
+def test_all_workflows_pin_action_shas():
+    """#289: mutable major tags in test.yml drift from release.yml's pinned SHAs."""
+    for path in (ROOT / ".github/workflows").glob("*.yml"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = re.search(r"uses: ([^\s]+)@([^\s#]+)", line)
+            if not match:
+                continue
+            ref = match.group(2)
+            assert len(ref) == 40 and re.fullmatch(r"[0-9a-f]{40}", ref), (
+                f"{path.name} uses an unpinned action ref: {line.strip()}"
+            )
+
+
+def test_workflows_cancel_superseded_pull_request_runs():
+    """Cancel stale PR runs on push without cancelling main branch runs."""
+    for name in ("test.yml", "dashboard.yml", "windows-smoke.yml"):
+        workflow = yaml.safe_load(
+            (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        )
+        concurrency = workflow.get("concurrency") or {}
+        assert concurrency.get("group") == "${{ github.workflow }}-${{ github.ref }}"
+        assert (
+            concurrency.get("cancel-in-progress")
+            == "${{ github.event_name == 'pull_request' }}"
+        )
 
 
 def test_dev_requirements_cover_test_runtime():
