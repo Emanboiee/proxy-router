@@ -338,7 +338,7 @@
 :root[data-layout="console"] .nord-empty-title { margin: 0; font-size: .95rem; }
 :root[data-layout="console"] .nord-empty-note { margin: 0; font-size: .78rem; color: var(--console-muted); }
 
-:root[data-layout="console"] .nord-map-card { padding: 14px 16px; }
+:root[data-layout="console"] .nord-map-card { padding: 14px 16px; background: transparent; border: 0; }
 
 :root[data-layout="console"] .nord-map-summary {
   font-size: .72rem;
@@ -348,12 +348,21 @@
 
 :root[data-layout="console"] .nord-map-wrap {
   position: relative;
-  aspect-ratio: 360 / 225.6;
+  aspect-ratio: 340 / 211.2;
   width: 100%;
   overflow: hidden;
-  border-radius: 12px;
-  border: 1px solid var(--console-line);
-  background: radial-gradient(120% 120% at 30% 10%, #101d31 0%, #070b12 70%);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* Slight blue halo behind the landmass, no frame or border. */
+:root[data-layout="console"] .nord-map-wrap::before {
+  content: '';
+  position: absolute;
+  inset: 4% 2%;
+  background: radial-gradient(70% 70% at 48% 40%, #15263b 0%, transparent 72%);
+  pointer-events: none;
 }
 
 :root[data-layout="console"] .world-map {
@@ -365,9 +374,9 @@
 }
 
 :root[data-layout="console"] .world-country {
-  fill: #151d29;
-  stroke: #0a0f16;
-  stroke-width: .18;
+  fill: #141b25;
+  stroke: #090d13;
+  stroke-width: .14;
 }
 
 :root[data-layout="console"] .world-country.has-exits {
@@ -380,7 +389,7 @@
 :root[data-layout="console"] .world-country.is-pinned {
   fill: #3a6b9a;
   stroke: var(--console-accent);
-  stroke-width: .4;
+  stroke-width: .35;
 }
 
 :root[data-layout="console"] .map-pins { position: absolute; inset: 0; pointer-events: none; }
@@ -389,45 +398,70 @@
   position: absolute;
   display: grid;
   place-items: center;
-  min-width: 22px;
+  width: 24px;
+  height: 24px;
   min-height: 0;
-  height: 22px;
-  padding: 0 5px;
+  padding: 0;
   transform: translate(-50%, -50%);
   border: 0;
-  border-radius: 999px;
-  background: var(--console-accent);
-  color: #0a0a08;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
+  border-radius: 50%;
+  background: transparent;
   cursor: pointer;
   pointer-events: auto;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--console-accent) 16%, transparent), 0 2px 6px rgba(0, 0, 0, .5);
 }
 
-:root[data-layout="console"] .map-pin:hover,
-:root[data-layout="console"] .map-pin:focus-visible {
-  transform: translate(-50%, -50%) scale(1.12);
-  z-index: 3;
+:root[data-layout="console"] .map-pin-dot {
+  display: block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--console-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--console-accent) 22%, transparent), 0 0 10px color-mix(in srgb, var(--console-accent) 35%, transparent);
+  transition: transform 140ms ease, box-shadow 140ms ease;
 }
 
-:root[data-layout="console"] .map-pin:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+:root[data-layout="console"] .map-pin:hover .map-pin-dot,
+:root[data-layout="console"] .map-pin:focus-visible .map-pin-dot {
+  transform: scale(1.35);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--console-accent) 30%, transparent), 0 0 14px color-mix(in srgb, var(--console-accent) 50%, transparent);
+}
 
-:root[data-layout="console"] .map-pin.is-cluster {
-  min-width: 26px;
-  min-height: 0;
-  height: 26px;
-  font-size: 11px;
+:root[data-layout="console"] .map-pin:focus-visible { outline: 2px solid #ffffff; outline-offset: 1px; }
+
+:root[data-layout="console"] .map-pin.is-cluster .map-pin-dot {
+  width: 14px;
+  height: 14px;
   background: #59a7ff;
-  color: #04101f;
-  box-shadow: 0 0 0 3px color-mix(in srgb, #59a7ff 22%, transparent), 0 2px 6px rgba(0, 0, 0, .5);
+  box-shadow: 0 0 0 3px color-mix(in srgb, #59a7ff 26%, transparent), 0 0 12px color-mix(in srgb, #59a7ff 40%, transparent);
 }
 
-:root[data-layout="console"] .map-pin.is-selected {
-  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px color-mix(in srgb, var(--console-accent) 24%, transparent), 0 2px 6px rgba(0, 0, 0, .5);
+:root[data-layout="console"] .map-pin.is-selected .map-pin-dot {
+  background: #ffffff;
+  box-shadow: 0 0 0 3px var(--console-accent), 0 0 0 6px color-mix(in srgb, var(--console-accent) 22%, transparent);
 }
+
+:root[data-layout="console"] .map-pin::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--console-line);
+  background: #0f141b;
+  color: var(--console-ink);
+  font-size: .7rem;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+:root[data-layout="console"] .map-pin:hover::after,
+:root[data-layout="console"] .map-pin:focus-visible::after { opacity: 1; }
 
 :root[data-layout="console"] .map-cluster-menu {
   position: absolute;
@@ -500,8 +534,9 @@
   :root[data-layout="console"] .nord-row .country-flag { width: 24px; height: 24px; }
   :root[data-layout="console"] .nord-row .country-flag .flag-img { width: 24px; height: 24px; }
   :root[data-layout="console"] .nord-map-card { padding: 10px 12px; }
-  :root[data-layout="console"] .map-pin { min-width: 19px; height: 19px; min-height: 0; padding: 0 4px; font-size: 9px; }
-  :root[data-layout="console"] .map-pin.is-cluster { min-width: 23px; height: 23px; min-height: 0; font-size: 10px; }
+  :root[data-layout="console"] .map-pin { width: 22px; height: 22px; }
+  :root[data-layout="console"] .map-pin-dot { width: 10px; height: 10px; }
+  :root[data-layout="console"] .map-pin.is-cluster .map-pin-dot { width: 12px; height: 12px; }
   :root[data-layout="console"] .map-cluster-menu { min-width: 158px; }
   /* Keep the Throughput card above the map on phones so its chart stays in
      the first viewport (and its hover tooltip stays reachable). */

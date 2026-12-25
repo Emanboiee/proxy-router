@@ -75,7 +75,9 @@ test('world map clusters nearby countries and pins a country from the cluster me
   await expect(pins).toHaveCount(3);
   const cluster = page.locator('.map-pin.is-cluster');
   await expect(cluster).toHaveCount(1);
-  await expect(cluster).toHaveText('7');
+  // No numbers on the map; tooltips carry the country / count details.
+  await expect(page.locator('.map-pin')).toHaveText(['', '', '']);
+  await expect(cluster).toHaveAttribute('data-tooltip', '4 countries · 7 configs');
   const box = (await cluster.boundingBox())!;
   expect(box.height).toBeLessThanOrEqual(30);
   expect(box.width).toBeLessThanOrEqual(34);

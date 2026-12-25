@@ -3,7 +3,7 @@ import {installWebSelects, syncWebSelects} from './web-select';
 import {applyDashboardPalette, polishDashboard} from './dashboard-polish';
 import {connectionControls, countryInventory, countryList, nordLocationsList} from './server-controls';
 import {flagImage, globeIcon} from './icons';
-import {WORLD_PATHS, WORLD_VIEWBOX} from './world-paths';
+import {WORLD_PATHS} from './world-paths';
 import './tokens.css';
 import './style.css';
 import './console.css';
@@ -545,37 +545,17 @@ function consoleCountryHero(): string {
     ${chosen ? nordLocationsList({providers: snapshot.providers, selectedProviderId: chosen.id, exitMap, busy}) : '<p class="console-row-note">No WireGuard provider with installed exits is configured yet.</p>'}`;
 }
 
-/** World map of installed exits, NordVPN-style: countries with exits tinted, count bubbles on top. */
-/** Split polygons that cross the antimeridian (Russia, Fiji) into separate
- *  subpaths so they do not draw a horizontal streak across the world map. */
-function splitAntimeridian(d: string): string {
-  const tokens = d.match(/[MLZ]|-?\d+(?:\.\d+)?/g) ?? [];
-  let out = '';
-  let lastX: number | null = null;
-  let i = 0;
-  while (i < tokens.length) {
-    const cmd = tokens[i++];
-    if (cmd === 'Z') { out += 'Z'; lastX = null; continue; }
-    if (cmd === 'M' || cmd === 'L') {
-      const x = Number(tokens[i++]);
-      const y = Number(tokens[i++]);
-      const jump = cmd === 'L' && lastX !== null && Math.abs(x - lastX) > 180;
-      out += `${jump || cmd === 'M' ? 'M' : 'L'}${x} ${y}`;
-      lastX = x;
-    }
-  }
-  return out;
-}
-const MAP_PATHS: Record<string, string> = Object.fromEntries(
-  Object.entries(WORLD_PATHS).map(([code, d]) => [code, splitAntimeridian(d)]),
-);
+/** Vertical stretch so the cropped map (340x211) has NordVPN-like proportions. */
+const MAP_Y_SCALE = 1.6;
+/** Crop the world map to the inhabited landmass (x 5..345, y 0..132) so
+ *  empty ocean does not surround the map. Pin percentages use the same crop. */
+const MAP_VIEW_X = 5;
+const MAP_VIEW_Y = 0;
+const MAP_VIEW_W = 340;
+const MAP_VIEW_H = 132 * MAP_Y_SCALE;
 
 /** Nearby pins within this many viewBox units group into one cluster bubble. */
 const MAP_CLUSTER_DISTANCE = 15;
-/** Vertical stretch for the equirectangular paths: 360x141 becomes ~360x226,
- *  giving the map NordVPN-like proportions without moving pin percentages. */
-const MAP_Y_SCALE = 1.6;
-const MAP_VIEW_HEIGHT = 141 * MAP_Y_SCALE;
 
 interface MapPin { codes: string[]; count: number; x: number; y: number; }
 
@@ -599,13 +579,13 @@ function clusterMapPins(points: Array<{code: string; count: number; x: number; y
   return clusters.map(cluster => ({codes: cluster.items.map(item => item.code), count: cluster.count, x: cluster.x, y: cluster.y}));
 }
 
-/** World map of installed exits: tinted countries, clustered count pins, click to pin. */
+/** World map of installed exits: tinted countries, clickable glowing dots, no numbers. */
 function consoleWorldMap(): string {
   const inventory = countryInventory({providers: snapshot.providers, exitMap});
   const byCode = new Map(inventory.map(item => [item.code, item]));
   const exitCoords = new Map((exitMap?.countries ?? []).map(item => [item.code, [item.lon, item.lat] as [number, number]]));
   const selectedCode = snapshot.providers.find(p => p.capabilities?.countrySelection)?.preferredCountry ?? '';
-  const paths = Object.entries(MAP_PATHS).map(([code, d]) => {
+  const paths = Object.entries(WORLD_PATHS).map(([code, d]) => {
     const item = byCode.get(code);
     const classes = ['world-country', item ? 'has-exits' : '', code === selectedCode ? 'is-pinned' : ''].filter(Boolean).join(' ');
     const title = item ? `<title>${esc(countryName(code))} · ${item.count} installed config${item.count === 1 ? '' : 's'}</title>` : '';
@@ -618,8 +598,8 @@ function consoleWorldMap(): string {
     let y: number | null = null;
     const coords = exitCoords.get(item.code);
     if (coords) { x = coords[0] + 180; y = 83 - coords[1]; }
-    else if (MAP_PATHS[item.code]) {
-      const nums = (MAP_PATHS[item.code].match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+    else if (WORLD_PATHS[item.code]) {
+      const nums = (WORLD_PATHS[item.code].match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
       let sx = 0, sy = 0, n = 0;
       for (let i = 0; i + 1 < nums.length; i += 2) { sx += nums[i]; sy += nums[i + 1]; n++; }
       if (n) { x = sx / n; y = sy / n; }
@@ -628,23 +608,23 @@ function consoleWorldMap(): string {
   }
 
   const pins = clusterMapPins(points).map(pin => {
-    const left = (pin.x / 360) * 100;
-    const top = (pin.y / 141) * 100;
+    const left = ((pin.x - MAP_VIEW_X) / MAP_VIEW_W) * 100;
+    const top = ((pin.y * MAP_Y_SCALE - MAP_VIEW_Y) / MAP_VIEW_H) * 100;
     const selected = pin.codes.includes(selectedCode);
     if (pin.codes.length === 1) {
       const code = pin.codes[0];
       const label = `${countryName(code)}, ${pin.count} installed config${pin.count === 1 ? '' : 's'}`;
-      return `<button type="button" class="map-pin ${selected ? 'is-selected' : ''}" style="left:${left.toFixed(2)}%;top:${top.toFixed(2)}%" data-action="pick-country" data-country="${esc(code)}" aria-label="${esc(label)}" title="${esc(label)}">${pin.count}</button>`;
+      return `<button type="button" class="map-pin ${selected ? 'is-selected' : ''}" style="left:${left.toFixed(2)}%;top:${top.toFixed(2)}%" data-action="pick-country" data-country="${esc(code)}" aria-label="${esc(label)}" data-tooltip="${esc(countryName(code))}"><span class="map-pin-dot" aria-hidden="true"></span></button>`;
     }
     const key = pin.codes.join(',');
     const open = mapClusterOpen === key;
     const names = pin.codes.map(code => `${countryName(code)} (${byCode.get(code)?.count ?? 0})`).join(', ');
     const label = `${pin.codes.length} nearby countries, ${pin.count} installed configs: ${names}`;
-    return `<button type="button" class="map-pin is-cluster ${selected ? 'is-selected' : ''}" style="left:${left.toFixed(2)}%;top:${top.toFixed(2)}%" data-action="toggle-map-cluster" data-cluster="${esc(key)}" aria-expanded="${open}" aria-label="${esc(label)}" title="${esc(label)}">${pin.count}</button>`;
+    return `<button type="button" class="map-pin is-cluster ${selected ? 'is-selected' : ''}" style="left:${left.toFixed(2)}%;top:${top.toFixed(2)}%" data-action="toggle-map-cluster" data-cluster="${esc(key)}" aria-expanded="${open}" aria-label="${esc(label)}" data-tooltip="${pin.codes.length} countries · ${pin.count} configs"><span class="map-pin-dot" aria-hidden="true"></span></button>`;
   }).join('');
 
   const openPin = mapClusterOpen ? clusterMapPins(points).find(pin => pin.codes.length > 1 && pin.codes.join(',') === mapClusterOpen) : undefined;
-  const clusterMenu = openPin ? `<div class="map-cluster-menu" role="menu" aria-label="Countries in this cluster" style="left:${Math.min(84, Math.max(16, (openPin.x / 360) * 100)).toFixed(2)}%;top:${((openPin.y / 141) * 100).toFixed(2)}%">
+  const clusterMenu = openPin ? `<div class="map-cluster-menu" role="menu" aria-label="Countries in this cluster" style="left:${Math.min(84, Math.max(16, ((openPin.x - MAP_VIEW_X) / MAP_VIEW_W) * 100)).toFixed(2)}%;top:${((openPin.y * MAP_Y_SCALE - MAP_VIEW_Y) / MAP_VIEW_H * 100).toFixed(2)}%">
     ${openPin.codes.map(code => {
       const item = byCode.get(code);
       return `<button type="button" class="map-cluster-item" role="menuitem" data-action="pick-country" data-country="${esc(code)}" aria-pressed="${code === selectedCode}">${flagImage(code)}<span class="map-cluster-name">${esc(countryName(code))}</span><span class="map-cluster-count">${item?.count ?? 0}</span></button>`;
@@ -657,7 +637,7 @@ function consoleWorldMap(): string {
   return `<section class="card nord-map-card" aria-label="World map">
     <div class="card-h"><h2>World map</h2><span class="nord-map-summary">${esc(summary)}</span></div>
     <div class="nord-map-wrap">
-      <svg class="world-map" viewBox="0 0 360 ${MAP_VIEW_HEIGHT.toFixed(1)}" aria-hidden="true" focusable="false" preserveAspectRatio="xMidYMid meet">
+      <svg class="world-map" viewBox="${MAP_VIEW_X} ${MAP_VIEW_Y} ${MAP_VIEW_W} ${MAP_VIEW_H.toFixed(1)}" aria-hidden="true" focusable="false" preserveAspectRatio="xMidYMid meet">
         <g class="world-land" transform="scale(1 ${MAP_Y_SCALE})">${paths}</g>
       </svg>
       <div class="map-pins" role="group" aria-label="Installed exit locations">${pins}</div>
