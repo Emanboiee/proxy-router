@@ -48,6 +48,7 @@ import config_schema
 import domain_autodetect
 import engine
 import autodetect_refresh
+import provider_upstream
 import egress
 import net_safety
 import provider_lifecycle
@@ -308,11 +309,7 @@ def proxy_upstream(name: str) -> tuple[str, int]:
 
 
 def proxy_profile_key(name: str) -> Path:
-    """Synthetic egress/cooldown key for a proxy-backed provider.
-
-    The health machinery (records, cooldowns, blocks) is keyed by profile
-    stem; a SOCKS5 upstream has no *.conf, so it reuses one fixed stem that
-    satisfies the _PROVIDER_NAME traversal guard."""
+    """Synthetic cooldown key for a SOCKS5 provider (no *.conf)."""
     return Path(f"{_PROXY_PROFILE_STEM}.conf")
 
 
@@ -331,20 +328,17 @@ def provider_has_valid_exit(name: str) -> bool:
     return any(_profile_error(profile) is None for profile in profiles)
 
 
-def active_proxy_providers() -> dict[str, tuple[str, int]]:
-    """Validated proxy-backed providers that are live in the current build.
+def proxy_upstreams() -> provider_upstream.Upstreams:
+    """Upstream lifecycle bound to this process's provider table and root."""
+    return provider_upstream.Upstreams(providers=_providers, root=ROOT, write=_atomic_write,
+                                       is_proxy=is_proxy_provider, upstream_of=proxy_upstream)
 
-    A provider under an active fallback is parked (its routes follow the
-    fallback target), mirroring the WireGuard path in build_singbox_config."""
-    live: dict[str, tuple[str, int]] = {}
-    for name in _providers:
-        if not is_proxy_provider(name) or active_fallback(name):
-            continue
-        try:
-            live[name] = proxy_upstream(name)
-        except ValueError as exc:
-            raise SystemExit(str(exc)) from exc
-    return live
+
+def active_proxy_providers() -> dict[str, tuple[str, int]]:
+    """Live proxy providers (strict ``upstream_required`` lanes must answer)."""
+    return provider_upstream.active_providers(
+        _providers, is_proxy=is_proxy_provider, active_fallback=active_fallback,
+        upstream_of=proxy_upstream, upstreams=proxy_upstreams())
 
 
 def _tun_proxy_blockers(build_routes: list[dict], routing: dict,
@@ -668,6 +662,8 @@ def load_config() -> int:
         return fail(f"bad {CONFIG_FILE.name}: provider names/entries are invalid")
     normalized_fallbacks: dict[str, list[str]] = {}
     for name, entry in providers.items():
+        if key_error := provider_upstream.provider_key_error(entry):
+            return fail(f"bad {CONFIG_FILE.name}: provider '{name}' {key_error}")
         if "fail_open_direct" in entry and not isinstance(entry["fail_open_direct"], bool):
             return fail(f"bad {CONFIG_FILE.name}: fail_open_direct must be a boolean")
         directory = entry.get("directory", f"providers/{name}")
@@ -7552,6 +7548,7 @@ def main() -> int:
                          help="check a single provider instead of all")
     p_check.add_argument("--json", action="store_true",
                          help="machine-readable JSON report")
+    provider_upstream.register_commands(sub)
 
     profile = sub.add_parser("profile", help="manage local WireGuard profiles")
     profile_sub = profile.add_subparsers(dest="profile_action")
@@ -7929,6 +7926,8 @@ def main() -> int:
         if args.providers_action == "check":
             return providers_check(args.provider, as_json=args.json)
         parser.error("providers needs an action: check")
+    if args.cmd == "provider":
+        return provider_upstream.run_cli(args, proxy_upstreams(), is_proxy=is_proxy_provider)
     if args.cmd == "profile":
         if args.profile_action == "copy":
             return profile_copy(args.provider, args.sources)
