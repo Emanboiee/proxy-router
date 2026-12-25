@@ -48,7 +48,12 @@ import config_schema
 import domain_autodetect
 import engine
 import autodetect_refresh
+import probe_paths
+import provider_upstream
 import egress
+import macos_proxy
+import model_selector_integration as model_selector
+import probe_restore
 import net_safety
 import provider_lifecycle
 import selective_tun
@@ -81,6 +86,8 @@ def _effective_uid() -> int:
     """Return the effective uid where the platform exposes POSIX ids."""
     getter = getattr(os, "geteuid", None)
     return int(getter()) if getter is not None else -1
+
+
 
 ROOT = runtime_root(Path(__file__).resolve().parent.resolve())
 CONFIG_FILE = ROOT / "router.json"
@@ -266,9 +273,15 @@ _PROVIDER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 # loopback and public answers over time). The upstream port must never equal
 # the router's own listener port (proxy loop).
 _PROXY_PROFILE_STEM = "socks"
+
 _LOCAL_PROXY_BYPASS = ["*.local", "localhost", "127.0.0.1", "::1"]
 _TAILSCALE_DOMAINS = ["tailscale.com", "tailscale.io", "ts.net"]
 _TAILSCALE_CIDRS = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+PROBE_PORT_BASE = probe_paths.PROBE_PORT_BASE
+
+
+def probe_port(name: str) -> int | None:
+    return probe_paths.probe_port(_providers, name, _port)
 
 
 def is_proxy_provider(name: str) -> bool:
@@ -308,11 +321,7 @@ def proxy_upstream(name: str) -> tuple[str, int]:
 
 
 def proxy_profile_key(name: str) -> Path:
-    """Synthetic egress/cooldown key for a proxy-backed provider.
-
-    The health machinery (records, cooldowns, blocks) is keyed by profile
-    stem; a SOCKS5 upstream has no *.conf, so it reuses one fixed stem that
-    satisfies the _PROVIDER_NAME traversal guard."""
+    """Synthetic cooldown key for a SOCKS5 provider (no *.conf)."""
     return Path(f"{_PROXY_PROFILE_STEM}.conf")
 
 
@@ -331,20 +340,17 @@ def provider_has_valid_exit(name: str) -> bool:
     return any(_profile_error(profile) is None for profile in profiles)
 
 
-def active_proxy_providers() -> dict[str, tuple[str, int]]:
-    """Validated proxy-backed providers that are live in the current build.
+def proxy_upstreams() -> provider_upstream.Upstreams:
+    """Upstream lifecycle bound to this process's provider table and root."""
+    return provider_upstream.Upstreams(providers=_providers, root=ROOT, write=_atomic_write,
+                                       is_proxy=is_proxy_provider, upstream_of=proxy_upstream)
 
-    A provider under an active fallback is parked (its routes follow the
-    fallback target), mirroring the WireGuard path in build_singbox_config."""
-    live: dict[str, tuple[str, int]] = {}
-    for name in _providers:
-        if not is_proxy_provider(name) or active_fallback(name):
-            continue
-        try:
-            live[name] = proxy_upstream(name)
-        except ValueError as exc:
-            raise SystemExit(str(exc)) from exc
-    return live
+
+def active_proxy_providers() -> dict[str, tuple[str, int]]:
+    """Live proxy providers (strict ``upstream_required`` lanes must answer)."""
+    return provider_upstream.active_providers(
+        _providers, is_proxy=is_proxy_provider, active_fallback=active_fallback,
+        upstream_of=proxy_upstream, upstreams=proxy_upstreams())
 
 
 def _tun_proxy_blockers(build_routes: list[dict], routing: dict,
@@ -659,6 +665,7 @@ def load_config() -> int:
     default_mode = vpn.get("default_mode")
     if default_mode is not None and default_mode not in ("proxy", "tun"):
         return fail(f"bad {CONFIG_FILE.name}: vpn.default_mode must be 'proxy' or 'tun'")
+    if err := model_selector.load_error(vpn, providers, port): return fail(f"bad {CONFIG_FILE.name}: {err}")
     if "tailscale_bypass" in vpn and not isinstance(vpn["tailscale_bypass"], bool):
         return fail(f"bad {CONFIG_FILE.name}: vpn.tailscale_bypass must be a boolean")
     if error := _public_dns_error(vpn.get("public_dns")):
@@ -668,6 +675,8 @@ def load_config() -> int:
         return fail(f"bad {CONFIG_FILE.name}: provider names/entries are invalid")
     normalized_fallbacks: dict[str, list[str]] = {}
     for name, entry in providers.items():
+        if key_error := provider_upstream.provider_key_error(entry):
+            return fail(f"bad {CONFIG_FILE.name}: provider '{name}' {key_error}")
         if "fail_open_direct" in entry and not isinstance(entry["fail_open_direct"], bool):
             return fail(f"bad {CONFIG_FILE.name}: fail_open_direct must be a boolean")
         directory = entry.get("directory", f"providers/{name}")
@@ -1467,7 +1476,8 @@ def recover_route(name: str, host: str) -> int:
     if not _diagnostic_host_is_routed(host):
         return 3
     # #219: model path so a root 200 can't confirm a quota-dead lane; normalize host.
-    host = host.strip().lower().rstrip("."); url = f"https://{host}{_PROBE_DOMAIN_PATHS.get(host, '')}"
+    host = host.strip().lower().rstrip(".")
+    url = f"https://{host}{_PROBE_DOMAIN_PATHS.get(host, '') or '/'}"
     if urllib.parse.urlsplit(url).hostname != host or unsafe_probe_target(url):
         return fail("unsafe recovery target")
     # Ignore old log bursts after a recent recovery; one provider owns the budget.
@@ -1524,15 +1534,19 @@ def recover_route(name: str, host: str) -> int:
 def restore_fallback(name: str, host: str, *, automatic: bool = False, force: bool = False) -> int:
     """Probe a primary and clear its fallback after two wins (one with force).
 
-    The serving fallback stays while the primary is checked; a failed check
-    reinstates it. ``automatic`` limits clearing to transport-owned fallbacks.
+    With a probe-only inbound, ``probe_restore`` measures the parked primary
+    while its fallback keeps serving; otherwise the legacy path unparks it.
+    ``automatic`` limits clearing to transport-owned fallbacks.
     ``force`` bypasses cooldown/two-win for a quota-dead fallback (#219).
     """
-    if MANUAL_OFF_FILE.exists() or not _automatic_proxy_mode():
+    if MANUAL_OFF_FILE.exists():
         return 3
-    # #219: force restore tolerates host attributing to the fallback leaf.
-    attributed = response_provider_for_host(host)
-    if name not in _providers or (attributed != name and not (force and attributed == active_fallback(name))):
+    if not host:
+        for route in _routes_with_autodetected_domains(_routes):
+            if route.get("provider") == name and route.get("domains"):
+                host = str(route["domains"][0])
+                break
+    if name not in _providers:
         return 3
     if not _diagnostic_host_is_routed(host):
         return 3
@@ -1540,63 +1554,54 @@ def restore_fallback(name: str, host: str, *, automatic: bool = False, force: bo
     if routing["mode"] == "vpn-list" and not any(
             _response_host_matches(host, domain) for domain in _effective_vpn_domains(routing)):
         return 3
-    host = host.strip().lower().rstrip("."); url = f"https://{host}{_PROBE_DOMAIN_PATHS.get(host, '')}"
+    host = host.strip().lower().rstrip(".")
+    url = f"https://{host}{_PROBE_DOMAIN_PATHS.get(host, '') or '/'}"
     if urllib.parse.urlsplit(url).hostname != host or unsafe_probe_target(url):
         return fail("unsafe restore target")
-    serving = egress.restorable_fallback(
-        _ROUTER_VIEW, name, automatic=automatic)
+    serving = active_fallback(name)
     if serving is None:
         return 3
     marker = ROOT / "state" / "recovery" / f"{name}-restore.json"
-    now = time.time()
-    previous: dict = {}
-    try:
-        loaded = json.loads(marker.read_text())
-        if isinstance(loaded, dict):
-            previous = loaded
-        if not force and now - float(previous.get("attempted_at", 0)) < RESTORE_COOLDOWN_SECONDS:
-            return 3  # #219: force path bypasses cooldown for a quota-dead fallback
-    except (OSError, ValueError, TypeError):
-        previous = {}
-    try:
-        successes = max(0, int(previous.get("successes", 0) or 0))
-    except (TypeError, ValueError):
-        successes = 0
-    # Temporarily restore the primary so this probe cannot accidentally measure
-    # the already-selected fallback path.
-    rc = deactivate_fallback(name, automatic=True)
-    if rc != 0:
-        return rc
-    result = probe_egress(url=url, timeout=3.0)
-    # #219: a model-path 429 must not clear a fallback after two "wins".
-    healthy = egress.probe_is_model_healthy(result, is_model=host in _PROBE_DOMAIN_PATHS)
-    if healthy:
-        successes += 1
-        if successes >= (1 if force else RESTORE_SUCCESS_THRESHOLD):  # #219: quota-dead fast path
-            marker.unlink(missing_ok=True)
-            print(f"primary restored: {name} after {successes} successful checks")
-            state.log_event(ROOT, "primary_restored", provider=name, wins=successes)
-            return 0
-        _atomic_write(marker, json.dumps({
-            "attempted_at": now, "host": host, "successes": successes,
-        }, sort_keys=True) + "\n", 0o600)
-        reason = "restore-pending" if serving == "direct" else "confirmed-stall"
-        if activate_fallback(name, target=serving, reason=reason,
-                             automatic=True, reinstating=True) == 0:
-            print(f"primary check passed for {name}; awaiting one more check")
-            return 1
-        return fail(f"provider '{name}' restore pending but fallback '{serving}' could not be reinstated")
-    # Keep service available through the original fallback while the primary is
-    # still unhealthy.
-    _atomic_write(marker, json.dumps({
-        "attempted_at": now, "host": host, "successes": 0,
-    }, sort_keys=True) + "\n", 0o600)
-    reason = "primary-unhealthy" if serving == "direct" else "confirmed-stall"
-    if activate_fallback(name, target=serving, reason=reason,
-                         automatic=True, reinstating=True) != 0:
-        return fail(f"provider '{name}' primary is still unhealthy and fallback '{serving}' failed")
-    print(f"primary still unhealthy: {name}; fallback '{serving}' retained", file=sys.stderr)
-    return 1
+    port = probe_restore.route_probe_port(name, probe_port(name), SING_BOX_CONFIG)
+    is_proxy = is_proxy_provider(name)
+    ctx = {
+        "proxy": is_proxy,
+        "now": time.time,
+        "cooldown": 0 if force else RESTORE_COOLDOWN_SECONDS,
+        "threshold": 1 if force else RESTORE_SUCCESS_THRESHOLD,
+        "write": _atomic_write,
+        "config_path": SING_BOX_CONFIG,
+        "provider_files": provider_files,
+        "parse_wireguard": parse_wireguard,
+        "fallback_path": _fallback_state_path(name),
+        "state_path": ROOT / "state" / f"{name}.active",
+        "upstream": proxy_upstream(name) if is_proxy else None,
+        "outbound": probe_restore.outbound_identity(name, SING_BOX_CONFIG) if is_proxy else None,
+        "build": build_singbox_config,
+        "set_active": set_active,
+        "reload": engine_reload,
+        "endpoint_identity": lambda p: probe_restore.endpoint_identity(p, parse_wireguard),
+        "probe": probe_egress,
+        "deactivate": deactivate_fallback,
+        "activate": lambda _name, *, target, reason, automatic: activate_fallback(
+            name, target=target, reason=reason, automatic=automatic, reinstating=True),
+        "event": lambda provider, wins: state.log_event(
+            ROOT, "primary_restored", provider=provider, wins=wins),
+        "rc": fail,
+    }
+    if port is None:
+        # A forced restore is the #219 quota fast path: the serving fallback is
+        # already dead, so deferring would leave the request with no exit.
+        if automatic and not force:
+            return 3
+        # Legacy measurement unparks the primary, so the host must belong to
+        # it: `restore A --host B` must never clear A on B's health. The
+        # attributed path needs no guard - its probe inbound is pinned to A.
+        attributed = response_provider_for_host(host)
+        if attributed != name and not (force and attributed == serving):
+            return 3
+        return probe_restore.legacy_restore(name, host, url, serving, marker, ctx=ctx)
+    return probe_restore.attributed_restore(name, host, url, marker, port, ctx=ctx)
 
 
 def deactivate_fallback(name: str, *, automatic: bool = False) -> int:
@@ -1640,11 +1645,8 @@ def response_provider_for_host(host: str) -> str | None:
     from model_relay import route_provider
     return route_provider(globals(), host)
 
-
 def _response_event_marker(provider: str) -> Path:
     return ROOT / "state" / "response-events" / f"{provider}.json"
-
-
 # Real-traffic stall reasons accepted by response-event --reason. These are
 # the failures small egress probes cannot see: an exit that answers probes
 # yet throttles long streams. Each flows through the error-policy table
@@ -2448,7 +2450,7 @@ def _apply_upstream_failure(name: str, profile: Path | None, reason: str, cooldo
     print(f"router: marked {profile.stem} upstream error '{reason}' ({action} {seconds}s)", file=sys.stderr)
 
 
-def persisted_active(name: str) -> Path | None:
+def persisted_active(name: str, *, fast: bool = False) -> Path | None:
     """The profile the running tunnel was last configured with
     (state/<name>.active), regardless of cooldown/block state.
 
@@ -2459,12 +2461,13 @@ def persisted_active(name: str) -> Path | None:
     exit for the tunnel's health (one dead exit poisoning the whole pool's
     records). Returns the profile from the state file, or None when there is
     no state file / the stem has no matching *.conf (callers fall back to
-    resolve_active without a preference).
+    resolve_active without a preference). ``fast`` skips the generated-config
+    comparison (per-profile DNS): the persisted marker is authoritative.
     """
     profiles = provider_files(name)
     if not profiles:
         return None
-    live = configured_profile(name) if engine_alive() else None
+    live = configured_profile(name) if not fast and engine_alive() else None
     if live is not None:
         state = ROOT / "state" / f"{name}.active"
         try:
@@ -2936,7 +2939,7 @@ def _route_capture_cidrs(routes: list[dict], routing: dict,
 
 
 def build_singbox_config(active_overrides: dict[str, Path] | None = None) -> tuple[dict, dict[str, Path]]:
-    public_dns = _vpn.get("public_dns")
+    model_selector.guard_mode(_vpn, _providers, _port, current_mode()); public_dns = _vpn.get("public_dns")
     if error := _public_dns_error(public_dns):
         raise ValueError(error)
     default_dns = "dns-public" if public_dns else "dns-local"
@@ -2980,18 +2983,10 @@ def build_singbox_config(active_overrides: dict[str, Path] | None = None) -> tup
         active[name] = endpoint
         selected[name] = profile
 
-    # DNS resolution must NOT ride the tunnel: a WireGuard blip would then
-    # take down resolution for the very request we're trying to route, which
-    # surfaces as "Connection error" storms upstream. DNS queries go out the
-    # direct physical path (no detour; sing-box 1.13 rejects detouring a DNS
-    # server to the "direct" outbound with "empty direct outbound" at start).
-    # The resolved IP still gets dialed through the provider's endpoint
-    # outbound, so the destination traffic stays provider-routed.
-    # Deduplicate identical resolvers: multiple providers commonly share the
-    # same DNS (e.g. every Proton profile pins 1.1.1.1). One server entry per
-    # distinct (type, server, port) keeps sing-box's connection pool warm in
-    # ONE session instead of fragmenting into N identical DoH handshakes;
-    # per-provider tags become aliases resolved to the shared entry.
+    # DNS stays on the direct path: a tunnel blip must not break resolution,
+    # and sing-box 1.13 rejects DNS detoured to a direct outbound. The resolved
+    # IP still dials through the provider. Dedupe identical resolvers so one
+    # server entry keeps the connection pool warm; provider tags alias it.
     def _dns_entry(tag: str, name: str) -> dict:
         return {
             "type": dns_transport(),
@@ -3034,6 +3029,11 @@ def build_singbox_config(active_overrides: dict[str, Path] | None = None) -> tup
             "server_port": upstream_port,
             "version": "5",
         })
+    probe_inbounds, probe_rules = probe_paths.build_probe_objects(
+        _providers, _port, is_tun=current_mode() == "tun", is_parked=active_fallback,
+        is_proxy=is_proxy_provider, proxy_upstream=proxy_upstream,
+        usable_profile=_usable_profile, parse_wg=parse_wireguard,
+        active=active, proxy_outbounds=proxy_outbounds)
     # sing-box 1.12+: any dial without an explicit resolver needs
     # route.default_domain_resolver; the system (local) transport keeps
     # non-routed domains away from the tunnels and silences the deprecated
@@ -3048,10 +3048,8 @@ def build_singbox_config(active_overrides: dict[str, Path] | None = None) -> tup
         dns_servers.append(entry)
     routing = routing_state()
     routing_mode = routing["mode"]
-    # health_order: emit provider rules in egress-health order instead of
-    # pure route-table order, so a healthy lane leads shared domains and a
-    # degraded one trails (or drops out) without manual reorders. Falls back
-    # to the configured route order when the flag is off.
+    # health_order leads healthy lanes and trails degraded ones; falls back
+    # to configured route order when off.
     routed_domains = _routes_with_autodetected_domains(_routes)
     if routing.get("health_order") and selected:
         build_routes = _routes_by_health_order(routed_domains, selected)
@@ -3255,6 +3253,8 @@ def build_singbox_config(active_overrides: dict[str, Path] | None = None) -> tup
     else:
         inbounds = [{"type": "mixed", "tag": "local-proxy", "listen": "127.0.0.1", "listen_port": _port}]
         route_final = "direct"
+    inbounds.extend(probe_inbounds)
+    rules[:0] = probe_rules
 
     if routing_mode == "safe-list":
         # route.final must be a live outbound tag: everything not pinned
@@ -3294,8 +3294,7 @@ def build_singbox_config(active_overrides: dict[str, Path] | None = None) -> tup
             "final": route_final,
         },
     }
-    return config, selected
-
+    model_selector.integrate(config, _vpn, _providers, _port, ROOT, mode); return config, selected
 
 def validate_config(path: Path | None = None) -> bool:
     sing_box = resolve_sing_box()
@@ -5577,10 +5576,10 @@ def vpn_status() -> int:
     return rc
 
 
-def _provider_status(name: str) -> dict:
+def _provider_status(name: str, *, fast: bool = False) -> dict:
     from status_snapshot import build_provider_status
 
-    return build_provider_status(globals(), name)
+    return build_provider_status(globals(), name, fast=fast)
 
 
 def _legacy_launch_agents() -> list[str]:
@@ -6221,203 +6220,43 @@ def providers_check(name: str | None = None, as_json: bool = False) -> int:
 # ---------------------------------------------------------------------------
 
 def _run_result(runner, command: list[str], **kwargs):
-    """Call an injected subprocess runner without coupling helpers to globals."""
-    return runner(command, **kwargs)
+    """Call an injected subprocess runner (delegates to macos_proxy)."""
+    return macos_proxy.run_result(runner, command, **kwargs)
 
 
 def _parse_networksetup_proxy(text: str | None) -> dict:
-    """Parse one ``networksetup -get*proxy`` response strictly.
-
-    ``networksetup`` prints a human-readable record.  Keep this parser small
-    and key based so unrelated lines (including authenticated proxy fields)
-    can never be mistaken for the endpoint we own.
-    """
-    values: dict[str, str] = {}
-    for line in (text or "").splitlines():
-        key, sep, value = line.partition(":")
-        if not sep:
-            continue
-        key = key.strip()
-        if key in {"Enabled", "Server", "Port"}:
-            values[key] = value.strip()
-    enabled = values.get("Enabled")
-    port = values.get("Port")
-    server = values.get("Server")
-    if server and "@" in server:
-        # Defensive redaction: networksetup normally returns a host only,
-        # but never persist userinfo if a custom service reports a URL.
-        server = server.rsplit("@", 1)[-1]
-        if "://" in server:
-            server = urllib.parse.urlsplit(server).hostname or server
-    return {
-        "known": enabled is not None,
-        "enabled": (enabled.lower() == "yes") if enabled is not None else None,
-        "server": server,
-        "port": int(port) if port and port.isdigit() else None,
-    }
+    """Parse one ``networksetup -get*proxy`` response (delegates to macos_proxy)."""
+    return macos_proxy.parse_networksetup_proxy(text)
 
 
 def _parse_scutil_proxy(text: str | None) -> dict:
-    """Parse global effective proxy keys from ``scutil --proxy``.
-
-    Scoped dictionaries are deliberately ignored.  The effective global
-    HTTP/HTTPS keys are the only state that proves ordinary applications will
-    use the local listener.
-    """
-    wanted = {"HTTPEnable", "HTTPProxy", "HTTPPort", "HTTPSEnable", "HTTPSProxy",
-              "HTTPSPort", "ProxyAutoConfigEnable", "ProxyAutoDiscoveryEnable"}
-    values: dict[str, str] = {}
-    scoped = False
-    for line in (text or "").splitlines():
-        if "__SCOPED__" in line:
-            scoped = True
-            continue
-        if scoped:
-            continue
-        match = re.fullmatch(r" {2}([A-Za-z][A-Za-z0-9]+)\s*:\s*(.*?)\s*", line)
-        if not match:
-            continue
-        key, value = match.groups()
-        if key in wanted:
-            values[key] = value.strip().strip('"')
-
-    def integer(key: str) -> int | None:
-        value = values.get(key)
-        return int(value) if value is not None and value.isdigit() else None
-
-    def enabled(key: str) -> bool | None:
-        value = values.get(key)
-        if value is None:
-            return None
-        if value in {"1", "Yes", "yes", "true", "True"}:
-            return True
-        if value in {"0", "No", "no", "false", "False"}:
-            return False
-        return None
-
-    http = {"enabled": enabled("HTTPEnable"), "server": values.get("HTTPProxy"),
-            "port": integer("HTTPPort")}
-    https = {"enabled": enabled("HTTPSEnable"), "server": values.get("HTTPSProxy"),
-             "port": integer("HTTPSPort")}
-    known = (http["enabled"] is not None and https["enabled"] is not None
-             and (not http["enabled"] or (http["server"] is not None and http["port"] is not None))
-             and (not https["enabled"] or (https["server"] is not None and https["port"] is not None)))
-    return {"known": known, "http": http, "https": https,
-            "scoped_present": scoped,
-            "pac_enabled": enabled("ProxyAutoConfigEnable"),
-            "wpad_enabled": enabled("ProxyAutoDiscoveryEnable")}
+    """Parse global effective proxy keys (delegates to macos_proxy)."""
+    return macos_proxy.parse_scutil_proxy(text)
 
 
 def _effective_proxy_state(runner=subprocess.run) -> dict:
-    """Read the effective global proxy state without changing the system."""
-    try:
-        result = _run_result(runner, ["scutil", "--proxy"], capture_output=True,
-                             text=True, timeout=5)
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError):
-        return {"known": False, "http": {}, "https": {}, "error": "scutil unavailable"}
-    if getattr(result, "returncode", 0) != 0:
-        return {"known": False, "http": {}, "https": {},
-                "error": (getattr(result, "stderr", "") or "scutil failed").strip()}
-    state = _parse_scutil_proxy(getattr(result, "stdout", "") or "")
-    if not state.get("known"):
-        state["error"] = "scutil output missing global HTTP/HTTPS keys"
-    return state
+    """Read the effective global proxy state (delegates to macos_proxy)."""
+    return macos_proxy.effective_proxy_state(runner)
 
 
 def _connected_network_services(runner=None) -> list[str]:
-    """Return connected network-extension services reported by ``scutil``."""
-    run = runner or subprocess.run
-    try:
-        result = _run_result(run, ["scutil", "--nc", "list"], capture_output=True,
-                             text=True, timeout=5)
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError):
-        return []
-    if getattr(result, "returncode", 0) != 0:
-        return []
-    names = []
-    for line in (getattr(result, "stdout", "") or "").splitlines():
-        match = re.fullmatch(r"\s*\*?\s*\(Connected\)\s+.*?(?:\s*:\s*)?\"([^\"]+)\"\s*", line)
-        if match and match.group(1) not in names:
-            names.append(match.group(1))
-    return names
+    """Connected network-extension services (delegates to macos_proxy)."""
+    return macos_proxy.connected_network_services(runner)
 
 
 def _service_proxy_state(service: str, protocol: str, runner=subprocess.run) -> dict:
-    flag = "-getwebproxy" if protocol == "http" else "-getsecurewebproxy"
-    try:
-        result = _run_result(runner, ["networksetup", flag, service], capture_output=True,
-                             text=True, timeout=10)
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError):
-        return {"known": False, "enabled": None, "server": None, "port": None}
-    if getattr(result, "returncode", 0) != 0:
-        return {"known": False, "enabled": None, "server": None, "port": None}
-    return _parse_networksetup_proxy(getattr(result, "stdout", "") or "")
+    """Per-service proxy state (delegates to macos_proxy)."""
+    return macos_proxy.service_proxy_state(service, protocol, runner)
 
 
 def network_services(runner=subprocess.run) -> list[str]:
-    """Return enabled macOS network services, excluding the separator row."""
-    try:
-        result = _run_result(runner,
-            ["networksetup", "-listallnetworkservices"],
-            capture_output=True, text=True, timeout=5,
-        )
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError):
-        return []
-    if getattr(result, "returncode", 0) != 0:
-        return []
-    services = []
-    for line in (getattr(result, "stdout", "") or "").splitlines():
-        service = line.strip()
-        if not service or service.startswith("An asterisk") or service.startswith("*"):
-            continue
-        services.append(service)
-    return services
+    """Enabled macOS network services (delegates to macos_proxy)."""
+    return macos_proxy.network_services(runner)
 
 
 def active_service_name(runner=subprocess.run) -> str | None:
-    """Return the service for the current default interface, when known.
-
-    ``-listnetworkserviceorder`` maps the route's interface to the current
-    service name, so a user-renamed Wi-Fi service is handled correctly.  The
-    hardware-port output remains a compatibility fallback for older macOS.
-    """
-    try:
-        iface = None
-        route_result = _run_result(runner,
-            ["route", "-n", "get", "default"], capture_output=True, text=True, timeout=5,
-        )
-        out = getattr(route_result, "stdout", "") or ""
-        for line in out.splitlines():
-            if "interface:" in line:
-                iface = line.split()[-1]
-        if not iface:
-            return None
-        service = None
-        ordered = _run_result(runner,
-            ["networksetup", "-listnetworkserviceorder"], capture_output=True,
-            text=True, timeout=5,
-        )
-        service = None
-        for line in (getattr(ordered, "stdout", "") or "").splitlines():
-            match = re.fullmatch(r"\s*\(\d+\)\s+(.+?)\s*", line)
-            if match:
-                service = match.group(1).strip()
-                continue
-            match = re.fullmatch(r"\s*\(Hardware Port: .*?, Device: ([^\)]+)\)\s*", line)
-            if match and match.group(1).strip() == iface and service:
-                return service
-        hardware_result = _run_result(runner,
-            ["networksetup", "-listallhardwareports"], capture_output=True, text=True, timeout=5,
-        )
-        out = getattr(hardware_result, "stdout", "") or ""
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError):
-        return None
-    for line in out.splitlines():
-        if line.startswith("Hardware Port:"):
-            service = line.split(":", 1)[1].strip()
-        elif line.startswith("Device:") and line.split()[-1] == iface:
-            return service
-    return None
+    """Service for the current default interface (delegates to macos_proxy)."""
+    return macos_proxy.active_service_name(runner)
 
 
 def _proxy_target_services(runner=None) -> list[str]:
@@ -6440,45 +6279,12 @@ def _proxy_target_services(runner=None) -> list[str]:
 
 
 def _proxy_endpoint_matches(state: dict, port: int, server: str = "127.0.0.1") -> bool:
-    known = state.get("known", state.get("enabled") is not None)
-    return bool(known and state.get("enabled")
-                and state.get("server") == server and state.get("port") == int(port))
+    return macos_proxy.proxy_endpoint_matches(state, port, server)
 
 
 def _capture_proxy_aux(service: str, runner=subprocess.run) -> dict:
-    """Capture PAC/WPAD/bypass metadata without storing proxy credentials."""
-    result: dict = {}
-    for key, command in {
-        "pac": ["networksetup", "-getautoproxyurl", service],
-        "wpad": ["networksetup", "-getproxyautodiscovery", service],
-        "bypass": ["networksetup", "-getproxybypassdomains", service],
-    }.items():
-        try:
-            probe = _run_result(runner, command, capture_output=True, text=True, timeout=10)
-            if getattr(probe, "returncode", 0) == 0:
-                text = (getattr(probe, "stdout", "") or "").strip()
-                if key == "pac":
-                    enabled = re.search(r"^Enabled:\s*(Yes|No)\s*$", text, re.MULTILINE)
-                    url = re.search(r"^URL:\s*(\S+)\s*$", text, re.MULTILINE)
-                    safe_url = url.group(1) if url else None
-                    if safe_url:
-                        parsed = urllib.parse.urlsplit(safe_url)
-                        if parsed.username or parsed.password:
-                            safe_url = urllib.parse.urlunsplit((parsed.scheme, parsed.hostname or "",
-                                                                parsed.path, parsed.query, parsed.fragment))
-                    result[key] = {"enabled": enabled.group(1) == "Yes" if enabled else None,
-                                   "url": safe_url}
-                elif key == "wpad":
-                    enabled = re.search(r"^Enabled:\s*(Yes|No)\s*$", text, re.MULTILINE)
-                    result[key] = {"enabled": enabled.group(1) == "Yes" if enabled else None}
-                else:
-                    domains = [line.strip() for line in text.splitlines()
-                               if line.strip() and not line.lower().startswith((
-                                   "there aren't", "there are no", "enabled:"))]
-                    result[key] = {"domains": domains}
-        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError):
-            continue
-    return result
+    """Capture PAC/WPAD/bypass metadata (delegates to macos_proxy)."""
+    return macos_proxy.capture_proxy_aux(service, runner)
 
 
 def _proxy_state_read() -> dict | None:
@@ -6500,9 +6306,7 @@ def _disable_owned_protocol(service: str, protocol: str, runner=subprocess.run) 
 
 
 def _effective_proxy_matches(effective: dict, port: int) -> bool:
-    return bool(effective.get("known")
-                and _proxy_endpoint_matches(effective.get("http", {}), port)
-                and _proxy_endpoint_matches(effective.get("https", {}), port))
+    return macos_proxy.effective_proxy_matches(effective, port)
 
 
 def _wait_effective_proxy(port: int, runner=subprocess.run, timeout: float = 2.0) -> dict:
@@ -7371,6 +7175,7 @@ def main() -> int:
     relay.add_argument("--timeout", type=int, default=180, help="upstream stream idle timeout in seconds")
     relay.add_argument("--header-timeout", type=float, default=25, help="per-attempt response-header budget in seconds (default 25)")
     relay.add_argument("--retry-window", type=int, default=180, help="bounded recovery window in seconds")
+    relay.add_argument("--transport-retries", type=int, default=3, help="max same-exit retries for 502/503/504 with backoff (default 3)")
     relay.add_argument("--free-model", action="append", default=[], help="additional free model ID (repeatable)")
     autodetect = sub.add_parser("autodetect", help="discover routed web-app dependency hostnames")
     autodetect.add_argument("source", nargs="?", default="twitch",
@@ -7551,6 +7356,7 @@ def main() -> int:
                          help="check a single provider instead of all")
     p_check.add_argument("--json", action="store_true",
                          help="machine-readable JSON report")
+    provider_upstream.register_commands(sub)
 
     profile = sub.add_parser("profile", help="manage local WireGuard profiles")
     profile_sub = profile.add_subparsers(dest="profile_action")
@@ -7861,7 +7667,8 @@ def main() -> int:
     if args.cmd == "model-relay":
         if not 1 <= args.port <= 65535 or args.port == _port:
             return fail("model-relay port must be valid and differ from the proxy listener")
-        if not 0 <= args.max_retries <= 64 or args.timeout < 1 or args.retry_window < 1:
+        if (not 0 <= args.max_retries <= 64 or not 0 <= args.transport_retries <= 16
+                or args.timeout < 1 or args.retry_window < 1):
             return fail("invalid model-relay retry or timeout limit")
         from model_relay import serve
         try:
@@ -7927,6 +7734,8 @@ def main() -> int:
         if args.providers_action == "check":
             return providers_check(args.provider, as_json=args.json)
         parser.error("providers needs an action: check")
+    if args.cmd == "provider":
+        return provider_upstream.run_cli(args, proxy_upstreams(), is_proxy=is_proxy_provider)
     if args.cmd == "profile":
         if args.profile_action == "copy":
             return profile_copy(args.provider, args.sources)

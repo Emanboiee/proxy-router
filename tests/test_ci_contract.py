@@ -113,3 +113,28 @@ def test_workflow_runs_complete_mac_only_pytest_matrix():
     assert "python -m pytest tests -q --randomly-seed=58" in runs
     assert "python -m pytest tests -q --randomly-seed=5800" in runs
     assert "unittest discover" not in text
+
+
+def test_node_gateway_tests_run_on_windows_too():
+    """codex_gateway.mjs is shipped to Windows by install.ps1.
+
+    The macOS pytest job is the only place that ran its node tests, so a
+    Windows-only regression (path handling, header casing, stream teardown)
+    could ship untested. The Windows smoke job must run the same file.
+    """
+    mac = (ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+    assert "node --test tests/codex_gateway.test.mjs" in mac
+
+    workflow = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "windows-smoke.yml").read_text(encoding="utf-8")
+    )
+    job = workflow["jobs"]["windows-installer-smoke"]
+    assert job["runs-on"] == "windows-latest"
+    runs = "\n".join(
+        step.get("run", "") for step in job["steps"] if isinstance(step, dict)
+    )
+    assert "node --test tests/codex_gateway.test.mjs" in runs
+    assert any(
+        isinstance(step, dict) and step.get("uses", "").startswith("actions/setup-node@")
+        for step in job["steps"]
+    ), "pin the Node version used by the Windows gateway tests"

@@ -113,6 +113,26 @@ class ReleaseBundleSourceTests(unittest.TestCase):
                     continue
                 self.assertIn(f"{name}.py", text, f"{name}.py missing from {label}")
 
+    def test_every_root_mjs_is_listed_by_every_manifest(self):
+        """Node runtime files are invisible to the Python import derivation.
+
+        ``codex_gateway.mjs`` shipped in the tree but in no manifest, so every
+        installer and release archive silently omitted it. Enumerate root
+        ``.mjs`` files instead of a hand-kept list so the next one fails CI.
+        """
+        scripts = sorted(path.name for path in ROOT.glob("*.mjs"))
+        self.assertIn("codex_gateway.mjs", scripts, "gateway runtime missing from the tree")
+
+        manifests = {
+            "install.sh": (ROOT / "install.sh").read_text(),
+            "install.ps1": (ROOT / "install.ps1").read_text(),
+            "assemble-release-bundle.sh": ASSEMBLY_HELPER.read_text(),
+            "release source archive": (ROOT / ".github/workflows/release.yml").read_text(),
+        }
+        for name in scripts:
+            for label, text in manifests.items():
+                self.assertIn(name, text, f"{name} missing from {label}")
+
 
 if __name__ == "__main__":
     unittest.main()
