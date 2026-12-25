@@ -51,6 +51,7 @@ import autodetect_refresh
 import provider_upstream
 import egress
 import macos_proxy
+import model_selector_integration as model_selector
 import net_safety
 import provider_lifecycle
 import selective_tun
@@ -654,6 +655,7 @@ def load_config() -> int:
     default_mode = vpn.get("default_mode")
     if default_mode is not None and default_mode not in ("proxy", "tun"):
         return fail(f"bad {CONFIG_FILE.name}: vpn.default_mode must be 'proxy' or 'tun'")
+    if err := model_selector.load_error(vpn, providers, port): return fail(f"bad {CONFIG_FILE.name}: {err}")
     if "tailscale_bypass" in vpn and not isinstance(vpn["tailscale_bypass"], bool):
         return fail(f"bad {CONFIG_FILE.name}: vpn.tailscale_bypass must be a boolean")
     if error := _public_dns_error(vpn.get("public_dns")):
@@ -2934,7 +2936,7 @@ def _route_capture_cidrs(routes: list[dict], routing: dict,
 
 
 def build_singbox_config(active_overrides: dict[str, Path] | None = None) -> tuple[dict, dict[str, Path]]:
-    public_dns = _vpn.get("public_dns")
+    model_selector.guard_mode(_vpn, _providers, _port, current_mode()); public_dns = _vpn.get("public_dns")
     if error := _public_dns_error(public_dns):
         raise ValueError(error)
     default_dns = "dns-public" if public_dns else "dns-local"
@@ -3292,8 +3294,7 @@ def build_singbox_config(active_overrides: dict[str, Path] | None = None) -> tup
             "final": route_final,
         },
     }
-    return config, selected
-
+    model_selector.integrate(config, _vpn, _providers, _port, ROOT, mode); return config, selected
 
 def validate_config(path: Path | None = None) -> bool:
     sing_box = resolve_sing_box()
