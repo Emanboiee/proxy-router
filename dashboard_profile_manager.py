@@ -246,13 +246,41 @@ def _save_store(root: Path, store: dict[str, Any]) -> None:
     _atomic_json(root / "state" / STORE_NAME, store)
 
 
+_CANDIDATE_ROUTER: Any = None
+
+
+def _get_validator_router():
+    """Reuse an already-loaded router module instead of re-executing 8K lines per save."""
+    global _CANDIDATE_ROUTER
+    main_mod = sys.modules.get("__main__")
+    if (
+        main_mod is not None
+        and callable(getattr(main_mod, "load_config", None))
+        and Path(getattr(main_mod, "__file__", "")).name == "router.py"
+    ):
+        return main_mod, True
+    if _CANDIDATE_ROUTER is None:
+        spec = importlib.util.spec_from_file_location(
+            "_dashboard_candidate_router", Path(__file__).with_name("router.py")
+        )
+        controller = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(controller)
+        _CANDIDATE_ROUTER = controller
+    return _CANDIDATE_ROUTER, False
+
+
 def _validate_config(root: Path, config: dict[str, Any]) -> None:
-    """Use the controller's validator in an isolated module, before publishing."""
-    spec = importlib.util.spec_from_file_location(
-        "_dashboard_candidate_router", Path(__file__).with_name("router.py")
-    )
-    controller = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(controller)
+    """Use the controller's validator before publishing without re-parsing router.py."""
+    controller, restore_globals = _get_validator_router()
+    saved_state: dict[str, Any] = {}
+    if restore_globals:
+        for attr in (
+            "ROOT", "CONFIG_FILE", "_providers", "_routes", "_port", "_vpn",
+            "_routing", "_autodetect", "_proxy_bypass_domains", "_config",
+            "_egress_settings", "_error_policy", "_rotation",
+        ):
+            if hasattr(controller, attr):
+                saved_state[attr] = getattr(controller, attr)
     with tempfile.TemporaryDirectory(prefix="proxy-router-config-") as directory:
         path = Path(directory) / "router.json"
         candidate = copy.deepcopy(config)
@@ -261,10 +289,15 @@ def _validate_config(root: Path, config: dict[str, Any]) -> None:
         if not candidate.get("providers"):
             candidate["providers"] = {"dashboard-validation": {"directory": "providers/dashboard-validation"}}
         _atomic_json(path, candidate)
-        controller.ROOT = root
-        controller.CONFIG_FILE = path
-        with contextlib.redirect_stderr(io.StringIO()):
-            valid = controller.load_config() == 0
+        try:
+            controller.ROOT = Path(root).resolve()
+            controller.CONFIG_FILE = path
+            with contextlib.redirect_stderr(io.StringIO()):
+                valid = controller.load_config() == 0
+        finally:
+            if restore_globals:
+                for attr, val in saved_state.items():
+                    setattr(controller, attr, val)
     if not valid:
         raise DashboardError("The updated configuration is invalid; existing settings were preserved")
 
@@ -536,6 +569,8 @@ def _wireguard_summary(path: Path) -> tuple[str, str]:
 
 def _provider_rows(root: Path, config: dict[str, Any], store: dict[str, Any]) -> list[dict[str, Any]]:
     metadata = store.get("providers", {})
+    root_resolved = root.resolve()
+    endpoint_cache = _endpoint_country_cache(root)
     result = []
     for provider_id, spec in sorted(config.get("providers", {}).items()):
         if not isinstance(provider_id, str) or not _PROVIDER_ID.fullmatch(provider_id) or not isinstance(spec, dict):
@@ -545,23 +580,31 @@ def _provider_rows(root: Path, config: dict[str, Any], store: dict[str, Any]) ->
             saved = {}
         directory = spec.get("directory", f"providers/{provider_id}")
         files: list[Path] = []
+        provider_path: Path | None = None
         if isinstance(directory, str):
-            provider_path = (root / directory).resolve()
+            candidate_path = (root / directory).resolve()
             try:
-                provider_path.relative_to(root.resolve())
-                files = sorted(provider_path.glob("*.conf"))
-            except ValueError:
+                candidate_path.relative_to(root_resolved)
+                provider_path = candidate_path
+                if candidate_path.is_dir():
+                    with os.scandir(candidate_path) as it:
+                        files = sorted(
+                            (Path(entry.path) for entry in it if entry.name.endswith(".conf") and entry.is_file()),
+                            key=lambda p: p.name,
+                        )
+            except (ValueError, OSError):
                 files = []
         kind = saved.get("kind") or ("socks5" if isinstance(spec.get("socks5"), dict) else "wireguard" if spec.get("directory") else "custom")
-        server_ids = [file.stem for file in files if file.is_file()]
-        endpoint_cache = _endpoint_country_cache(root)
-        server_countries = {file.stem: code for file in files if file.is_file() and (code := geo.profile_country(file, endpoint_cache))}
+        server_ids = [file.stem for file in files]
+        proxy = isinstance(spec.get("socks5"), dict)
+        server_countries = {} if proxy else {
+            file.stem: code for file in files if (code := geo.profile_country(file, endpoint_cache))
+        }
         try:
             active = (root / "state" / f"{provider_id}.active").read_text().strip()
         except OSError:
             active = ""
         endpoint = active if active in server_ids else "Unknown"
-        proxy = isinstance(spec.get("socks5"), dict)
         if not proxy:
             kind = "wireguard"
         elif kind not in {"socks5", "warp"}:
@@ -571,6 +614,19 @@ def _provider_rows(root: Path, config: dict[str, Any], store: dict[str, Any]) ->
         preferred = saved.get("preferredServer")
         if preferred not in server_ids:
             preferred = None
+        removed_servers: list[str] = []
+        if not proxy and files and provider_path is not None:
+            removed_dir = provider_path / ".removed"
+            if removed_dir.is_dir():
+                try:
+                    with os.scandir(removed_dir) as it:
+                        removed_servers = sorted(
+                            Path(entry.name).stem
+                            for entry in it
+                            if entry.name.endswith(".conf") and entry.is_file()
+                        )
+                except OSError:
+                    removed_servers = []
         result.append({
             "id": provider_id,
             "name": str(saved.get("name") or provider_id),
@@ -579,7 +635,7 @@ def _provider_rows(root: Path, config: dict[str, Any], store: dict[str, Any]) ->
             "latency": None,
             "server": endpoint,
             "servers": server_ids if not proxy else [],
-            "removedServers": sorted(file.stem for file in (provider_path / ".removed").glob("*.conf") if file.is_file()) if not proxy and files else [],
+            "removedServers": removed_servers,
             "preferredServer": preferred,
             "preferredCountry": geo.normalize_pin(spec.get("country")) if not proxy else None,
             "serverCountries": server_countries if not proxy else {},

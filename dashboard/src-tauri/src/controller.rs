@@ -8,10 +8,11 @@
 //!
 //! Issue: Emanboiee/proxy-router#144.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -27,17 +28,60 @@ const COMMON_PYTHON_PATHS: &[&str] = &[
 #[cfg(not(target_os = "macos"))]
 const COMMON_PYTHON_PATHS: &[&str] = &[];
 
+/// Hide child console windows on Windows GUI builds (`CREATE_NO_WINDOW`).
+pub fn hide_window(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = command;
+    }
+}
+
 /// Resolve the installed router first, while retaining explicit overrides and
 /// the old source-checkout layout for development.
+///
+/// Caches resolved existing roots keyed by the relevant environment variables
+/// so routine polls do not repeat filesystem probes on every call.
 pub fn router_root() -> PathBuf {
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    static CACHE: OnceLock<Mutex<Option<(Vec<Option<OsString>>, PathBuf)>>> = OnceLock::new();
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let local_appdata = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+    } else {
+        None
+    };
+    let override_root = std::env::var_os("PROXY_ROUTER_ROOT");
+    let key = vec![home.clone(), local_appdata.clone(), override_root.clone()];
+
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((cached_key, cached_root)) = guard.as_ref() {
+            if *cached_key == key && controller_path(cached_root).is_file() {
+                return cached_root.clone();
+            }
+        }
+    }
+
+    let home_path = home.map(PathBuf::from).unwrap_or_default();
     #[cfg(windows)]
-    return windows_router_root_for(&home, std::env::var_os("LOCALAPPDATA").as_deref(),
-                                  std::env::var_os("PROXY_ROUTER_ROOT").as_deref());
+    let resolved = windows_router_root_for(
+        &home_path,
+        local_appdata.as_deref(),
+        override_root.as_deref(),
+    );
     #[cfg(not(windows))]
-    router_root_for(&home, std::env::var_os("PROXY_ROUTER_ROOT").as_deref())
+    let resolved = router_root_for(&home_path, override_root.as_deref());
+
+    if controller_path(&resolved).is_file() {
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((key, resolved.clone()));
+        }
+    }
+    resolved
 }
 
 fn windows_router_root_for(home: &Path, local_appdata: Option<&OsStr>, override_root: Option<&OsStr>) -> PathBuf {
@@ -82,15 +126,81 @@ fn router_root_for(home: &Path, override_root: Option<&OsStr>) -> PathBuf {
 
 /// Discover Python for packaged GUI launches, where shell startup PATH edits
 /// are not inherited. The explicit environment override remains authoritative.
+///
+/// Caches the resolved executable keyed by `(PROXY_ROUTER_PYTHON, PATH)` so
+/// Windows GUI polls do not re-stat dozens of PATH directories per call.
 pub fn router_python() -> PathBuf {
-    router_python_for(
-        std::env::var_os("PROXY_ROUTER_PYTHON").as_deref(),
-        std::env::var_os("PATH").as_deref(),
-    )
+    static CACHE: OnceLock<Mutex<Option<(Option<OsString>, Option<OsString>, PathBuf)>>> =
+        OnceLock::new();
+    let override_python = std::env::var_os("PROXY_ROUTER_PYTHON");
+    let search_path = std::env::var_os("PATH");
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((cached_override, cached_path, cached_bin)) = guard.as_ref() {
+            if *cached_override == override_python
+                && *cached_path == search_path
+                && (cached_bin.components().count() == 1 || is_executable_file(cached_bin))
+            {
+                return cached_bin.clone();
+            }
+        }
+    }
+    let resolved = router_python_for(override_python.as_deref(), search_path.as_deref());
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((override_python, search_path, resolved.clone()));
+    }
+    resolved
 }
 
 fn router_python_for(override_python: Option<&OsStr>, search_path: Option<&OsStr>) -> PathBuf {
     router_python_with_paths(override_python, search_path, COMMON_PYTHON_PATHS)
+}
+
+fn is_windows_apps_dir(directory: &Path) -> bool {
+    let normalized = directory
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase();
+    normalized.ends_with("/microsoft/windowsapps") || normalized == "microsoft/windowsapps"
+}
+
+#[cfg(windows)]
+fn windows_common_python_candidates() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        roots.push(PathBuf::from(local).join("Programs").join("Python"));
+    }
+    if let Some(pf) = std::env::var_os("ProgramFiles") {
+        roots.push(PathBuf::from(pf));
+    }
+    let mut candidates = Vec::new();
+    for base in roots {
+        let Ok(entries) = fs::read_dir(base) else {
+            continue;
+        };
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.is_dir()
+                    && path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.to_ascii_lowercase().starts_with("python3"))
+            })
+            .collect();
+        // Prefer the newest Python 3.x installation.
+        dirs.sort();
+        dirs.reverse();
+        for dir in dirs {
+            let exe = dir.join("python.exe");
+            if is_executable_file(&exe) {
+                candidates.push(exe);
+            }
+        }
+    }
+    candidates
 }
 
 fn router_python_with_paths(
@@ -112,11 +222,13 @@ fn router_python_with_paths(
 
     for directory in directories
         .iter()
-        .filter(|directory| !is_system_bin(directory))
+        .filter(|directory| !is_system_bin(directory) && !is_windows_apps_dir(directory))
     {
         for name in PYTHON_NAMES {
             let candidate = directory.join(name);
-            if is_executable_file(&candidate) { return candidate; }
+            if is_executable_file(&candidate) {
+                return candidate;
+            }
         }
     }
 
@@ -127,13 +239,22 @@ fn router_python_with_paths(
         }
     }
 
+    #[cfg(windows)]
+    {
+        if let Some(candidate) = windows_common_python_candidates().into_iter().next() {
+            return candidate;
+        }
+    }
+
     for directory in directories
         .iter()
         .filter(|directory| is_system_bin(directory))
     {
         for name in PYTHON_NAMES {
             let candidate = directory.join(name);
-            if is_executable_file(&candidate) { return candidate; }
+            if is_executable_file(&candidate) {
+                return candidate;
+            }
         }
     }
 
@@ -172,7 +293,8 @@ fn is_executable_file(path: &Path) -> bool {
     }
     #[cfg(not(unix))]
     {
-        true
+        // Reject 0-byte Windows App Execution Alias stubs even if copied or symlinked.
+        metadata.len() > 0
     }
 }
 
@@ -259,11 +381,7 @@ fn run_controller_with_python(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000); // CREATE_NO_WINDOW: no console flash per poll
-    }
+    hide_window(&mut command);
     let mut child = command.spawn()
         .map_err(|error| format!("could not run controller: {error}"))?;
     let stdout_reader = child.stdout.take().map(read_pipe);
@@ -272,6 +390,9 @@ fn run_controller_with_python(
     let timed_out = || format!("controller timed out after {}ms: {}",
                                timeout.as_millis(), args.join(" "));
     let result = (|| {
+        // Short adaptive backoff keeps fast commands from paying a full
+        // 15.6ms Windows timer tick per try_wait() poll.
+        let mut poll_ms: u64 = 1;
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
@@ -286,7 +407,8 @@ fn run_controller_with_python(
             if remaining.is_zero() {
                 return Err(timed_out());
             }
-            std::thread::sleep(remaining.min(Duration::from_millis(10)));
+            std::thread::sleep(remaining.min(Duration::from_millis(poll_ms)));
+            poll_ms = (poll_ms * 2).min(10);
         }
     })();
     if result.is_err() {
@@ -329,6 +451,20 @@ fn terminate_controller(mut child: std::process::Child) {
     {
         extern "C" { fn kill(pid: i32, signal: i32) -> i32; }
         unsafe { kill(-(child.id() as i32), 9); }
+    }
+    #[cfg(windows)]
+    {
+        // Kill the entire Windows process tree so grandchildren (sing-box, netsh,
+        // curl) cannot keep inherited stdout/stderr pipes open after a timeout.
+        let pid = child.id().to_string();
+        let mut kill_tree = Command::new("taskkill");
+        kill_tree
+            .args(["/PID", &pid, "/T", "/F"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        hide_window(&mut kill_tree);
+        let _ = kill_tree.spawn();
     }
     let _ = child.kill();
     std::thread::spawn(move || { let _ = child.wait(); });
@@ -729,6 +865,28 @@ mod tests {
         );
 
         std::fs::remove_dir_all(home).expect("remove fixture home");
+    }
+
+    #[test]
+    fn windows_apps_alias_directory_is_skipped_during_python_discovery() {
+        let home = temporary_home("windows-apps-skip");
+        let alias_dir = home.join("AppData").join("Local").join("Microsoft").join("WindowsApps");
+        let real_dir = home.join("Python312");
+        fs::create_dir_all(&alias_dir).unwrap();
+        fs::create_dir_all(&real_dir).unwrap();
+        let alias = alias_dir.join(PYTHON_NAMES[0]);
+        let real = real_dir.join(PYTHON_NAMES[0]);
+        fs::write(&alias, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::write(&real, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&alias, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(&real, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let search_path = std::env::join_paths([&alias_dir, &real_dir]).unwrap();
+        assert_eq!(router_python_for(None, Some(search_path.as_os_str())), real);
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

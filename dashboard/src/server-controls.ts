@@ -6,9 +6,20 @@ function esc(value: string): string {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]!));
 }
 
+const regionDisplayNames: Intl.DisplayNames | null = (() => {
+  try { return new Intl.DisplayNames(['en'], { type: 'region' }); }
+  catch { return null; }
+})();
+const regionNameCache = new Map<string, string>();
+
 function countryName(code: string): string {
-  try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; }
-  catch { return code; }
+  const cached = regionNameCache.get(code);
+  if (cached !== undefined) return cached;
+  let resolved = code;
+  try { resolved = regionDisplayNames?.of(code) ?? code; }
+  catch { resolved = code; }
+  regionNameCache.set(code, resolved);
+  return resolved;
 }
 
 export interface CountryInventoryItem {

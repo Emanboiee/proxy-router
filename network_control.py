@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+import engine
 import worker_lock
 
 REDACTED = {"<redacted>", "<hidden>", "(null)"}
@@ -87,7 +88,161 @@ def set_disconnect(root, enabled):
         write_json(path, value)
 
 
+def _win_native_network_probe() -> dict | None:
+    """Fast native Win32 physical-link + Wi-Fi SSID probe (~1-2ms, zero PowerShell).
+
+    Uses ``iphlpapi.GetIfTable`` for physical Ethernet/Wi-Fi operational state
+    and ``wlanapi.dll`` for the active SSID (locale-independent). Returns None
+    if the Win32 APIs cannot be queried so callers can fall back cleanly.
+    """
+    if os.name != "nt":
+        return None
+    import ctypes
+
+    result: dict[str, object] = {
+        "connected": False,
+        "ssid": None,
+        "supported": False,
+        "identity": "unavailable",
+    }
+
+    # 1) Physical adapter operational state via iphlpapi.GetIfTable (no pointers in MIB_IFROW).
+    class _MIB_IFROW(ctypes.Structure):
+        _fields_ = [
+            ("wszName", ctypes.c_wchar * 256),
+            ("dwIndex", ctypes.c_uint32),
+            ("dwType", ctypes.c_uint32),
+            ("dwMtu", ctypes.c_uint32),
+            ("dwSpeed", ctypes.c_uint32),
+            ("dwPhysAddrLen", ctypes.c_uint32),
+            ("bPhysAddr", ctypes.c_ubyte * 8),
+            ("dwAdminStatus", ctypes.c_uint32),
+            ("dwOperStatus", ctypes.c_uint32),
+            ("dwLastChange", ctypes.c_uint32),
+            ("dwInOctets", ctypes.c_uint32),
+            ("dwInUcastPkts", ctypes.c_uint32),
+            ("dwInNUcastPkts", ctypes.c_uint32),
+            ("dwInDiscards", ctypes.c_uint32),
+            ("dwInErrors", ctypes.c_uint32),
+            ("dwInUnknownProtos", ctypes.c_uint32),
+            ("dwOutOctets", ctypes.c_uint32),
+            ("dwOutUcastPkts", ctypes.c_uint32),
+            ("dwOutNUcastPkts", ctypes.c_uint32),
+            ("dwOutDiscards", ctypes.c_uint32),
+            ("dwOutErrors", ctypes.c_uint32),
+            ("dwOutQLen", ctypes.c_uint32),
+            ("dwDescrLen", ctypes.c_uint32),
+            ("bDescr", ctypes.c_ubyte * 256),
+        ]
+
+    virtual_markers = (
+        "virtual", "hyper-v", "vmware", "virtualbox", "loopback", "wintun",
+        "wireguard", "tailscale", "tap-", "tun", "miniport", "teredo",
+        "isatap", "bluetooth", "kernel debug", "npcap", "filter", "qos",
+    )
+    try:
+        iphlpapi = ctypes.windll.iphlpapi
+        size = ctypes.c_uint32(0)
+        rc = iphlpapi.GetIfTable(None, ctypes.byref(size), False)
+        if rc == 122 and size.value >= 4:  # ERROR_INSUFFICIENT_BUFFER
+            buf = ctypes.create_string_buffer(size.value)
+            if iphlpapi.GetIfTable(buf, ctypes.byref(size), False) == 0:
+                count = ctypes.c_uint32.from_buffer(buf, 0).value
+                row_size = ctypes.sizeof(_MIB_IFROW)
+                max_rows = max(0, (size.value - 4) // row_size)
+                physical_found = False
+                any_up = False
+                for idx in range(min(count, max_rows)):
+                    row = _MIB_IFROW.from_buffer(buf, 4 + idx * row_size)
+                    # IF_TYPE_ETHERNET_CSMACD (6) or IF_TYPE_IEEE80211 (71)
+                    if row.dwType not in (6, 71) or row.dwPhysAddrLen != 6:
+                        continue
+                    descr_len = min(int(row.dwDescrLen), 256)
+                    descr = bytes(row.bDescr[:descr_len]).split(b"\x00", 1)[0].decode("latin1", errors="ignore").lower()
+                    if any(marker in descr for marker in virtual_markers):
+                        continue
+                    physical_found = True
+                    # IF_OPER_STATUS_CONNECTED (4) or IF_OPER_STATUS_OPERATIONAL (5)
+                    if row.dwOperStatus in (4, 5):
+                        any_up = True
+                if physical_found:
+                    result["supported"] = True
+                    result["connected"] = any_up
+    except (OSError, AttributeError, ValueError):
+        return None
+
+    # 2) Active Wi-Fi SSID via wlanapi.dll (locale-independent, ~1ms).
+    class _GUID(ctypes.Structure):
+        _fields_ = [
+            ("Data1", ctypes.c_uint32),
+            ("Data2", ctypes.c_uint16),
+            ("Data3", ctypes.c_uint16),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    class _WLAN_INTERFACE_INFO(ctypes.Structure):
+        _fields_ = [
+            ("InterfaceGuid", _GUID),
+            ("strInterfaceDescription", ctypes.c_wchar * 256),
+            ("isState", ctypes.c_uint32),
+        ]
+
+    try:
+        wlanapi = ctypes.windll.wlanapi
+        negotiated = ctypes.c_uint32(0)
+        client = ctypes.c_void_p(0)
+        if wlanapi.WlanOpenHandle(2, None, ctypes.byref(negotiated), ctypes.byref(client)) == 0:
+            try:
+                list_ptr = ctypes.c_void_p(0)
+                if wlanapi.WlanEnumInterfaces(client, None, ctypes.byref(list_ptr)) == 0 and list_ptr.value:
+                    try:
+                        num_items = ctypes.c_uint32.from_address(list_ptr.value).value
+                        info_size = ctypes.sizeof(_WLAN_INTERFACE_INFO)
+                        for idx in range(num_items):
+                            info = _WLAN_INTERFACE_INFO.from_address(list_ptr.value + 8 + idx * info_size)
+                            if info.isState != 1:  # wlan_interface_state_connected
+                                continue
+                            data_size = ctypes.c_uint32(0)
+                            data_ptr = ctypes.c_void_p(0)
+                            opcode_type = ctypes.c_uint32(0)
+                            # wlan_intf_opcode_current_connection = 7
+                            qrc = wlanapi.WlanQueryInterface(
+                                client,
+                                ctypes.byref(info.InterfaceGuid),
+                                7,
+                                None,
+                                ctypes.byref(data_size),
+                                ctypes.byref(data_ptr),
+                                ctypes.byref(opcode_type),
+                            )
+                            if qrc == 0 and data_ptr.value:
+                                try:
+                                    # DOT11_SSID starts at offset 4 + 4 + 512 = 520 inside WLAN_CONNECTION_ATTRIBUTES.
+                                    if data_size.value >= 556:
+                                        ssid_len = ctypes.c_uint32.from_address(data_ptr.value + 520).value
+                                        if 1 <= ssid_len <= 32:
+                                            raw_ssid = ctypes.string_at(data_ptr.value + 524, ssid_len)
+                                            ssid = raw_ssid.decode("utf-8", errors="replace").strip()
+                                            if valid_ssid(ssid):
+                                                result["ssid"] = ssid
+                                                result["identity"] = "available"
+                                                result["connected"] = True
+                                                result["supported"] = True
+                                                break
+                                finally:
+                                    wlanapi.WlanFreeMemory(data_ptr)
+                    finally:
+                        wlanapi.WlanFreeMemory(list_ptr)
+            finally:
+                wlanapi.WlanCloseHandle(client, None)
+    except (OSError, AttributeError, ValueError):
+        pass
+
+    return result
+
+
 def probe(root, runner=None, platform=None):
+    injected = runner is not None
     runner = runner or subprocess.run
     platform = platform or sys.platform
     result = {
@@ -98,6 +253,11 @@ def probe(root, runner=None, platform=None):
         "identity": "unavailable",
     }
     try:
+        if platform == "win32" and not injected and os.name == "nt":
+            native = _win_native_network_probe()
+            if native is not None and native.get("supported"):
+                result.update(native)
+                return result
         if platform == "darwin":
             names = runner(
                 ["networksetup", "-listallhardwareports"],
@@ -161,7 +321,8 @@ def probe(root, runner=None, platform=None):
             if successful:
                 result.update(connected=False, supported=True, identity="disconnected")
         elif platform == "win32":
-            # PowerShell avoids localized netsh labels; physical adapters only.
+            # PowerShell fallback (used by injected test runners or when Win32 APIs are unavailable).
+            win_kwargs = {} if injected else engine.win_subprocess_kwargs()
             out = runner(
                 [
                     "powershell.exe",
@@ -173,6 +334,7 @@ def probe(root, runner=None, platform=None):
                 capture_output=True,
                 text=True,
                 timeout=5,
+                **win_kwargs,
             )
             if out.returncode == 0 and out.stdout.strip():
                 rows = json.loads(out.stdout)
@@ -187,6 +349,7 @@ def probe(root, runner=None, platform=None):
                 capture_output=True,
                 text=True,
                 timeout=5,
+                **win_kwargs,
             )
             if wifi.returncode == 0:
                 for line in wifi.stdout.splitlines():
@@ -446,7 +609,7 @@ def start(root):
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        start_new_session=True,
+        **engine.win_subprocess_kwargs(detached=True),
     )
 
 
@@ -456,6 +619,8 @@ def worker(root):
         with worker_lock.exclusive(root / "state" / "network-guard.lock", timeout=0.1):
             guard = Guard()
             last_check = 0
+            last_ssid = None
+            win_kwargs = engine.win_subprocess_kwargs()
             while not (root / "state" / "manual-off").exists():
                 status = view(root, probe(root))
                 action = guard.action(
@@ -476,12 +641,14 @@ def worker(root):
                                 timeout=45,
                                 stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL,
+                                **win_kwargs,
                             )
                         completed = subprocess.run(
                             [sys.executable, str(root / "router.py"), action],
                             timeout=45,
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL,
+                            **win_kwargs,
                         )
                         guard.completed(action, completed.returncode)
                         write_json(
@@ -492,20 +659,29 @@ def worker(root):
                                 "checked_at": int(time.time()),
                             },
                         )
-                    elif status.get("connected") and time.monotonic() - last_check > 15:
-                        checked = subprocess.run(
-                            [sys.executable, str(root / "router.py"), "network-check"],
-                            timeout=45, capture_output=True, text=True,
-                        )
-                        try:
-                            result = json.loads(getattr(checked, "stdout", ""))
-                        except (ValueError, TypeError):
-                            result = {"error": "network-check returned no result"}
-                        write_json(root / "state" / "network-auto.json", {
-                            "result": result, "returncode": checked.returncode,
-                            "checked_at": int(time.time()),
-                        })
-                        last_check = time.monotonic()
+                    else:
+                        current_ssid = status.get("ssid")
+                        ssid_changed = current_ssid != last_ssid and current_ssid is not None
+                        if status.get("connected") and (
+                            ssid_changed or time.monotonic() - last_check > 30
+                        ):
+                            last_ssid = current_ssid
+                            checked = subprocess.run(
+                                [sys.executable, str(root / "router.py"), "network-check"],
+                                timeout=45,
+                                capture_output=True,
+                                text=True,
+                                **win_kwargs,
+                            )
+                            try:
+                                result = json.loads(getattr(checked, "stdout", ""))
+                            except (ValueError, TypeError):
+                                result = {"error": "network-check returned no result"}
+                            write_json(root / "state" / "network-auto.json", {
+                                "result": result, "returncode": checked.returncode,
+                                "checked_at": int(time.time()),
+                            })
+                            last_check = time.monotonic()
                 except (OSError, subprocess.SubprocessError):
                     guard.completed(action, 1)
                     write_json(
@@ -516,7 +692,7 @@ def worker(root):
                             "checked_at": int(time.time()),
                         },
                     )
-                time.sleep(5)
+                time.sleep(3 if guard.losses or guard.pending_disconnect else 10)
     except TimeoutError:
         return
 

@@ -140,16 +140,31 @@ def _append_lock(path: Path):
     stuck writer from blocking an event for more than about five seconds.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle = path.open("a")
+    if os.name == "nt":
+        fd = os.open(str(path), os.O_CREAT | os.O_RDWR)
+        handle = os.fdopen(fd, "r+b")
+    else:
+        handle = path.open("a")
     try:
         if os.name == "nt":
             import msvcrt
 
-            handle.seek(0)
-            handle.write("0")
-            handle.flush()
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            if os.fstat(handle.fileno()).st_size == 0:
+                try:
+                    handle.seek(0)
+                    handle.write(b"0")
+                    handle.flush()
+                except OSError:
+                    pass
+            for _ in range(_LOCK_ATTEMPTS):
+                try:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(_LOCK_PAUSE_SECONDS)
+            else:
+                raise OSError("event log lock busy")
         else:
             import fcntl
 

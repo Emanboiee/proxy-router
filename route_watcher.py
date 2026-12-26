@@ -372,7 +372,11 @@ def _events_lock(root: Path):
     """
     path = state_dir(root) / "events.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle = path.open("a")
+    if os.name == "nt":
+        fd = os.open(str(path), os.O_CREAT | os.O_RDWR)
+        handle = os.fdopen(fd, "r+b")
+    else:
+        handle = path.open("a")
     try:
         # A sudo-started worker creates this persistent lock root-owned 0644.
         # A later non-root worker opens the same path; without world-write its
@@ -384,11 +388,23 @@ def _events_lock(root: Path):
         if os.name == "nt":
             import msvcrt
 
-            handle.seek(0)
-            handle.write("0")
-            handle.flush()
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            if os.fstat(handle.fileno()).st_size == 0:
+                try:
+                    handle.seek(0)
+                    handle.write(b"0")
+                    handle.flush()
+                except OSError:
+                    pass
+            deadline = time.monotonic() + 5.0
+            while True:
+                try:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise OSError("events lock busy")
+                    time.sleep(0.05)
         else:
             import fcntl
 
@@ -900,16 +916,27 @@ def worker(root: Path, interval: float = DEFAULT_INTERVAL, *, sleep: Callable = 
 
 def _pid_matches(root: Path, pid: int) -> bool:
     """Reject recycled/foreign PIDs before status or stop signals them."""
+    if os.name == "nt":
+        import engine
+
+        command = (engine.win_process_command_line(pid) or "").strip()
+        if not command:
+            return False
+    else:
+        try:
+            result = subprocess.run(
+                ["ps", "-p", str(pid), "-o", "command="],
+                capture_output=True, text=True, timeout=3,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        command = result.stdout.strip()
     try:
-        result = subprocess.run(
-            ["ps", "-p", str(pid), "-o", "command="],
-            capture_output=True, text=True, timeout=3,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    command = result.stdout.strip()
-    try:
-        argv = shlex.split(command)
+        raw_argv = shlex.split(command, posix=(os.name != "nt"))
+        argv = [
+            tok[1:-1] if os.name == "nt" and len(tok) >= 2 and tok[0] == tok[-1] == '"' else tok
+            for tok in raw_argv
+        ]
     except ValueError:
         argv = []
     if argv:
@@ -1051,8 +1078,15 @@ def _start_locked(root: Path, interval: float) -> dict:
     except OSError:
         log_handle = subprocess.DEVNULL
     try:
-        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=log_handle, start_new_session=True)
+        import engine
+
+        proc = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=log_handle,
+            **engine.win_subprocess_kwargs(detached=True),
+        )
     except OSError as exc:
         enabled_file(root).unlink(missing_ok=True)
         if log_handle is not subprocess.DEVNULL:

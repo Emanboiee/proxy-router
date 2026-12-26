@@ -476,9 +476,15 @@ async function chooseCountry(country: string): Promise<void> {
   render();
   try {
     if (isTauri() || livePreview) {
-      installDashboardState(await setProviderCountry(selectedServerProvider, country || null));
-      await refreshStatus({ silent: true });
-      await refreshExitMap();
+      installDashboardState(await setProviderCountry(selectedServerProvider, country || null), false);
+      // set_provider_country already updated DashboardState and refreshed LiveStatus
+      // if it rotated; avoid triggering a 4-command refreshEngineData() cascade.
+      await Promise.allSettled([
+        isTauri()
+          ? getLiveStatus({ force: false }).then(live => applyLive(live))
+          : Promise.resolve(),
+        refreshExitMap(),
+      ]);
     } else {
       const provider = snapshot.providers.find(item => item.id === selectedServerProvider);
       if (provider) provider.preferredCountry = country || null;
@@ -495,9 +501,20 @@ async function chooseCountry(country: string): Promise<void> {
   }
 }
 
+const mainRegionNames: Intl.DisplayNames | null = (() => {
+  try { return new Intl.DisplayNames(['en'], { type: 'region' }); }
+  catch { return null; }
+})();
+const mainRegionCache = new Map<string, string>();
+
 function countryName(code: string): string {
-  try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; }
-  catch { return code; }
+  const cached = mainRegionCache.get(code);
+  if (cached !== undefined) return cached;
+  let resolved = code;
+  try { resolved = mainRegionNames?.of(code) ?? code; }
+  catch { resolved = code; }
+  mainRegionCache.set(code, resolved);
+  return resolved;
 }
 
 /**
@@ -1055,12 +1072,12 @@ function render(options?: { background?: boolean }): void {
   const expandBtn = document.querySelector<HTMLButtonElement>('#expand-app');
   if (expandBtn) {
     expandBtn.hidden = snapshot.theme.layout !== 'compact';
-    expandBtn.innerHTML = expandIcon;
+    if (!expandBtn.firstElementChild) expandBtn.innerHTML = expandIcon;
   }
   const collapseBtn = document.querySelector<HTMLButtonElement>('#collapse-app');
   if (collapseBtn) {
     collapseBtn.hidden = snapshot.theme.layout !== 'console';
-    collapseBtn.innerHTML = collapseIcon;
+    if (!collapseBtn.firstElementChild) collapseBtn.innerHTML = collapseIcon;
   }
   const nav = document.querySelector<HTMLElement>('#nav')!;
   nav.querySelectorAll<HTMLAnchorElement>('a').forEach(link => {
@@ -1198,7 +1215,7 @@ async function refreshStatusOnce(options?: { silent?: boolean; poll?: boolean })
         const age = typeof cached.age_ms === 'number' ? cached.age_ms : Number.POSITIVE_INFINITY;
         const fresh = age < LIVE_STALE_MS;
         if (fresh && Date.now() - engineConfigCheckedAt >= ENGINE_CONFIG_REFRESH_MS) {
-          await refreshEngineConfig();
+          await refreshEngineConfig({ poll: true });
           if (generation !== requestGeneration) return;
         }
         render({ background: options?.poll });
@@ -1220,28 +1237,51 @@ async function refreshStatusOnce(options?: { silent?: boolean; poll?: boolean })
       previewState = 'failed';
     }
     if (!options?.poll) await refreshEngineData();
-    else if (Date.now() - engineConfigCheckedAt >= ENGINE_CONFIG_REFRESH_MS) await refreshEngineConfig();
+    else if (Date.now() - engineConfigCheckedAt >= ENGINE_CONFIG_REFRESH_MS) await refreshEngineConfig({ poll: true });
   }
   render({ background: options?.poll });
   if (!options?.poll || previousState !== previewState) announce(copy[previewState][0]);
 }
 
+let networkCheckedAt = 0;
+const NETWORK_BACKGROUND_REFRESH_MS = 60000;
+
 /** Poll the engine config periodically so outside preset changes stay visible. */
-async function refreshEngineConfig(): Promise<void> {
+async function refreshEngineConfig(options?: { poll?: boolean; skipDashboardState?: boolean }): Promise<void> {
   engineConfigCheckedAt = Date.now();
-  try { engineConfig = await getConfig(); engineConfigUnavailable = false; }
-  catch { engineConfigUnavailable = true; }
-  try { installDashboardState(await getDashboardState(),false); }
-  catch { /* Preserve the current profile inventory if discovery is unavailable. */ }
-  try { networkState = (await getNetwork()).presets; } catch { /* Keep the last readable network state. */ }
+  const needNetwork = !options?.poll
+    || page === 'Home'
+    || page === 'Connectivity'
+    || page === 'Settings'
+    || networkState === null
+    || Date.now() - networkCheckedAt >= NETWORK_BACKGROUND_REFRESH_MS;
+  await Promise.allSettled([
+    getConfig()
+      .then(cfg => { engineConfig = cfg; engineConfigUnavailable = false; })
+      .catch(() => { engineConfigUnavailable = true; }),
+    options?.skipDashboardState
+      ? Promise.resolve()
+      : getDashboardState()
+        .then(next => { installDashboardState(next, false); })
+        .catch(() => { /* Preserve the current profile inventory if discovery is unavailable. */ }),
+    needNetwork
+      ? getNetwork()
+        .then(net => { networkState = net.presets; networkCheckedAt = Date.now(); })
+        .catch(() => { /* Keep the last readable network state. */ })
+      : Promise.resolve(),
+  ]);
 }
 
 /** Refresh the engine's config + network detection after dashboard actions. */
-async function refreshEngineData(): Promise<void> {
-  await refreshEngineConfig();
-  try { routingState = await getRouting(); } catch { /* keep the last good read */ }
+async function refreshEngineData(options?: { skipDashboardState?: boolean }): Promise<void> {
+  await Promise.allSettled([
+    refreshEngineConfig(options),
+    getRouting()
+      .then(next => { routingState = next; })
+      .catch(() => { /* keep the last good read */ }),
+  ]);
 }
-function navigate(focus: boolean): void { pickerFocusSelector = ''; mapClusterOpen = ''; const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Home' && (isTauri() || livePreview)) void refreshExitMap(); }
+function navigate(focus: boolean): void { pickerFocusSelector = ''; mapClusterOpen = ''; const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Home' && (isTauri() || livePreview)) void refreshExitMap(); if ((page === 'Connectivity' || page === 'Settings') && isTauri() && Date.now() - networkCheckedAt >= ENGINE_CONFIG_REFRESH_MS) void getNetwork().then(net => { networkState = net.presets; networkCheckedAt = Date.now(); render({ background: true }); }).catch(() => {}); }
 function formInput(form: HTMLFormElement, name: string): string { return (new FormData(form).get(name) as string | null ?? '').trim(); }
 function readProfileDraft(form: HTMLFormElement): Omit<Profile, 'id' | 'updatedAt'> {
   if (form.hasAttribute('data-route-rules')) {
@@ -1992,16 +2032,27 @@ requestAnimationFrame((timestamp) => reportPreviewFrame(timestamp));
 // The hero, the rail and the tray follow the real controller (#144):
 // refresh now and poll on the cadence the Rust backend already uses.
 if (isTauri()) {
-  // Paint the poller's last reading before anything waits on the CLI, then
-  // reconcile in the background: the window never blocks on first paint.
+  // Paint the poller's last reading immediately (in-memory Rust cache, <1ms),
+  // then load dashboard state + engine data in parallel without duplicating
+  // getDashboardState() twice on startup.
   void (async () => {
-    try { await refreshDashboardState(); }
-    catch (error) { dashboardStateReady = true; dashboardStateError = error instanceof Error ? error.message : 'Saved profile data could not be loaded'; render(); }
     try {
       const cached = await getCachedLiveStatus();
       if (cached.status) { applyLive(cached); render(); }
     } catch { /* first run: nothing cached yet */ }
-    await refreshStatus({ silent: true });
+    const generation = ++requestGeneration;
+    await Promise.allSettled([
+      refreshDashboardState().catch(error => {
+        dashboardStateReady = true;
+        dashboardStateError = error instanceof Error ? error.message : 'Saved profile data could not be loaded';
+        render();
+      }),
+      getLiveStatus({ force: false })
+        .then(live => { if (generation === requestGeneration) applyLive(live); })
+        .catch(() => { if (generation === requestGeneration) previewState = 'failed'; }),
+      refreshEngineData({ skipDashboardState: true }),
+    ]);
+    if (generation === requestGeneration) render();
   })();
   window.setInterval(() => { if (!busy) void refreshStatus({ silent: true, poll: true }); }, 5000);
 } else {

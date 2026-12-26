@@ -11,37 +11,22 @@ profile, so it is written mode 0600 alongside the input profiles.
 """
 from __future__ import annotations
 
-import argparse
-import configparser
-import datetime
-import getpass
-import hashlib
-import ipaddress
-import json
-import os
-import platform
+import sys
+from pathlib import Path
+
+# Fast CLI dispatch for read-only/geo dashboard subcommands before loading
+# router's 8K-line engine stack (~5x faster on Windows cold starts).
+if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "dashboard" and sys.argv[2] in ("state", "exit-map", "geo-lookup"):
+    import config_schema as _cs, dashboard_profile_manager as _dpm
+    from types import SimpleNamespace as _NS
+    sys.exit(_dpm.run_cli(_cs.runtime_root(Path(__file__).resolve().parent.resolve()), _NS(dashboard_action=sys.argv[2])))
+
+import argparse, configparser, datetime, hashlib, ipaddress, json, os, re, shlex, shutil, signal, socket, stat, subprocess, tempfile, threading, time, urllib.parse
 try:
     import pwd
 except ImportError:  # Windows has no POSIX account database module.
     pwd = None
-import random
-import re
-import shlex
-import shutil
-import signal
-import socket
-import stat
-import subprocess
-import sys
-import tempfile
-import threading
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
-import zipfile
 from types import SimpleNamespace
-from pathlib import Path
 from typing import Any
 
 import config_schema
@@ -212,7 +197,8 @@ def sing_box_version() -> tuple[int, int, int] | None:
     if sing_box is not None:
         try:
             result = subprocess.run(
-                [sing_box, "version"], capture_output=True, text=True, timeout=10
+                [sing_box, "version"], capture_output=True, text=True, timeout=10,
+                **engine.win_subprocess_kwargs(),
             )
             match = re.search(r"version\s+[vV]?(\d+)\.(\d+)\.(\d+)", result.stdout)
             if match:
@@ -1725,6 +1711,7 @@ def autodetect_source(source: str = "twitch", *, reload: bool = True,
         return 0 if quiet else fail(
             f"autodetection source '{source}' is not configured (have: {configured})"
         )
+    import urllib.error, urllib.request
     proxy = f"http://127.0.0.1:{_port}"
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({"http": proxy, "https": proxy})
@@ -1930,7 +1917,7 @@ def _probe_via_curl(*, port: int, url: str, timeout: float) -> dict:
         url,
     ]
     try:
-        result = subprocess.run(command, capture_output=True, timeout=float(timeout) + 2.0)
+        result = subprocess.run(command, capture_output=True, timeout=float(timeout) + 2.0, **engine.win_subprocess_kwargs())
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"ok": False, "latency_ms": None, "status": None,
                 "error": _egress_error_text(exc), "block_reason": None}
@@ -1990,6 +1977,7 @@ def probe_egress(*, port: int | None = None, url: str | None = None, timeout: fl
                 "error": f"unsafe probe target: {violation}", "block_reason": None}
     if opener is None and shutil.which("curl") is not None:
         return _probe_via_curl(port=port, url=url, timeout=float(timeout))
+    import urllib.request
     if opener is None:
         proxy = f"http://127.0.0.1:{port}"
         opener = urllib.request.build_opener(
@@ -2333,6 +2321,7 @@ def next_rotation_at(name: str) -> int | None:
     # Deterministic per-rotation jitter: seeded by the last rotation time, so
     # repeated checks agree instead of re-rolling every tick and potentially
     # deferring forever at the boundary.
+    import random
     offset = random.Random(at).randint(-(jitter // 2), jitter // 2) if jitter > 0 else 0
     return at + interval + offset
 
@@ -3309,6 +3298,7 @@ def validate_config(path: Path | None = None) -> bool:
         result = subprocess.run(
             [sing_box, "check", "-c", str(path or SING_BOX_CONFIG)],
             capture_output=True, text=True, timeout=20,
+            **engine.win_subprocess_kwargs(),
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
         print(f"router: sing-box config check failed: {exc}", file=sys.stderr)
@@ -3419,22 +3409,20 @@ def _any_our_engine_running() -> bool:
     health getter; lifecycle Stop handles the same condition as a hard error.
     """
     if os.name == "nt":
-        expected = _expected_engine_command()
-        if expected is None:
+        expected = _expected_engine_argv()
+        if not expected:
             return False
+        pids = engine.win_find_pids_by_exe(Path(expected[0]).name)
+        if pids is not None:
+            return any((c := engine.win_process_command_line(p)) and _command_is_our_engine(c) for p in pids)
         try:
             result = subprocess.run(
-                ["powershell", "-NoProfile", "-Command",
-                 "(Get-CimInstance Win32_Process).CommandLine"],
-                capture_output=True,
-                text=True,
-                timeout=5,
+                ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Process).CommandLine"],
+                capture_output=True, text=True, timeout=5, **engine.win_subprocess_kwargs(),
             )
         except (OSError, subprocess.TimeoutExpired):
             return False
-        if result.returncode != 0:
-            return False
-        return any(_command_is_our_engine(line) for line in result.stdout.splitlines())
+        return result.returncode == 0 and any(_command_is_our_engine(line) for line in result.stdout.splitlines())
     try:
         return bool(_find_our_engine_pids())
     except EngineIdentityError:
@@ -3473,8 +3461,7 @@ def engine_alive(*, skip_helper: bool = False) -> bool:
     # #236: status is read-only; log bounding happens at engine_start only.
     try:
         if os.name == "nt":
-            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True, timeout=3).stdout
-            return str(pid) in out
+            return engine.win_pid_alive(pid)
         os.kill(pid, 0)
         return True
     except PermissionError:
@@ -3858,11 +3845,12 @@ def engine_start(use_existing_config: bool = False, *, recover: bool = True) -> 
     log_handle = None
     try:
         log_handle = LOG_FILE.open("ab")
-        popen_kwargs = {"stdout": log_handle, "stderr": subprocess.STDOUT, "cwd": ROOT}
-        if os.name == "nt":
-            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-        else:
-            popen_kwargs["start_new_session"] = True
+        popen_kwargs = {
+            "stdout": log_handle,
+            "stderr": subprocess.STDOUT,
+            "cwd": ROOT,
+            **engine.win_subprocess_kwargs(detached=True),
+        }
         process = subprocess.Popen([sing_box, "run", "-c", str(SING_BOX_CONFIG)], **popen_kwargs)
     except OSError as exc:
         if recover and not use_existing_config and LAST_GOOD_FILE.is_file():
@@ -5356,6 +5344,7 @@ def _direct_https_probe(url: str, *, opener=None, timeout: float = 4.0,
     violation = unsafe_probe_target(url, resolved_addresses=resolved_addresses)
     if violation:
         return {"status": "skipped", "error": f"unsafe probe target: {violation}"}
+    import urllib.error, urllib.request
     if opener is None:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     request = urllib.request.Request(url, headers={"User-Agent": "proxy-router-doctor/1.0"})
@@ -7007,6 +6996,7 @@ def _elevate_macos() -> int:
     owner_uid = os.getuid()
     owner_gid = os.getgid()
     members = ("router.py", "privileged_helper.py", "privileged_installer.py", "sing-box-release.json")
+    import zipfile
     archive_path = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -7260,6 +7250,7 @@ def _install_privileged_helper_root() -> int:
     """Authenticated root phase: revoke legacy grant, stage helper, install v2."""
     if _effective_uid() != 0:
         return fail("privileged helper install root phase requires administrator approval")
+    import platform, urllib.error, urllib.request
     try:
         import privileged_helper
         import privileged_installer
@@ -7593,6 +7584,10 @@ def main() -> int:
     if args.cmd == "dashboard":
         import dashboard_profile_manager as dashboard_profiles
 
+        # Read-only queries and network geo-lookups never touch the engine or
+        # router.json and must not serialize behind (or hold) state/engine.lock.
+        if args.dashboard_action in ("state", "exit-map", "geo-lookup"):
+            return dashboard_profiles.run_cli(ROOT, args)
         return _with_lock(lambda: dashboard_profiles.run_cli(ROOT, args), timeout=5.0)
     if args.cmd == "elevate":
         return cmd_elevate(args.action)
@@ -8000,28 +7995,32 @@ class _EngineLock:
 
     def __enter__(self) -> "_EngineLock":
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = self._path.open("w")
         if os.name == "nt":
             import msvcrt
 
-            self._file.write("0")
-            self._file.flush()
-            self._file.seek(0)
-            if self._timeout is not None:
-                deadline = time.monotonic() + self._timeout
-                while True:
-                    try:
-                        msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
-                        break
-                    except OSError:
-                        if time.monotonic() >= deadline:
-                            self._file.close()
-                            self._file = None
-                            raise TimeoutError("engine lock busy")
-                        time.sleep(0.05)
-            else:
-                msvcrt.locking(self._file.fileno(), msvcrt.LK_LOCK, 1)
+            fd = os.open(str(self._path), os.O_CREAT | os.O_RDWR)
+            self._file = os.fdopen(fd, "r+b")
+            if os.fstat(fd).st_size == 0:
+                try:
+                    self._file.seek(0)
+                    self._file.write(b"0")
+                    self._file.flush()
+                except OSError:
+                    pass
+            deadline = None if self._timeout is None else time.monotonic() + self._timeout
+            while True:
+                try:
+                    self._file.seek(0)
+                    msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        self._file.close()
+                        self._file = None
+                        raise TimeoutError("engine lock busy")
+                    time.sleep(0.05)
         else:
+            self._file = self._path.open("w")
             import fcntl
 
             if self._timeout is not None:
