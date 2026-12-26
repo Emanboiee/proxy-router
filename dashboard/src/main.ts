@@ -545,7 +545,7 @@ function consoleCountryHero(): string {
   const totalCountries = inventory.length;
   const subtitle = !chosen ? 'No WireGuard provider with installed exits'
     : `${esc(chosen.name)} · ${chosen.servers.length} configs · ${totalCountries} countries`;
-  const statusText = connected ? 'Connected' : 'Not connected';
+  const statusText = engineActionLabel || (connected ? 'Connected' : 'Not connected');
   const serverLine = chosen
     ? (pin ? `Pinned · ${countryName(pin)} · ${chosen.server || 'Unknown exit'}` : 'Picks the healthiest exit')
     : 'No installed exits';
@@ -553,7 +553,7 @@ function consoleCountryHero(): string {
       <div class="nord-place">
         <span class="hero-flag nord-flag-lg" aria-hidden="true">${flag}</span>
         <div class="nord-place-copy">
-          <span class="nord-conn-line"><span class="nord-dot ${connected ? 'is-on' : ''}" aria-hidden="true"></span>${statusText}</span>
+          <span class="nord-conn-line"><span class="nord-dot ${connected ? 'is-on' : ''}" aria-hidden="true"></span>${esc(statusText)}</span>
           <h1 class="hero-country-name">${esc(name)}</h1>
           <p class="hero-country-sub">${esc(serverLine)}</p>
         </div>
@@ -563,6 +563,7 @@ function consoleCountryHero(): string {
         <span class="node"><svg class="power-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg></span>
       </button>
     </div>
+    ${heroActionError()}
     <p class="nord-provider-line">${subtitle}</p>
     ${chosen ? nordLocationsList({providers: snapshot.providers, selectedProviderId: chosen.id, exitMap, busy}) : '<p class="console-row-note">No WireGuard provider with installed exits is configured yet.</p>'}`;
 }

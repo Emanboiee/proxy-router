@@ -90,3 +90,14 @@ def test_healthy_provider_does_not_mask_another(tmp_path):
     assert any("proton" in lane for lane in lanes), lanes
     # cloudflare's record is fresh: no cloudflare lane
     assert not any(cf in lane for lane in lanes), lanes
+
+
+def test_network_reconnect_invalidates_prior_socks_ok_record(tmp_path):
+    """#225: network transitions invalidate cached proxy ok=true records so a
+    reconnected WARP/SOCKS tunnel must prove fresh usability before green."""
+    r, cf = _controller(tmp_path)
+    _record(r, cf, ok=True)
+    assert r._degraded_lanes() == []
+    r._invalidate_proxy_egress()
+    lanes = r._degraded_lanes()
+    assert any(cf in lane and "stale or unknown" in lane for lane in lanes), lanes

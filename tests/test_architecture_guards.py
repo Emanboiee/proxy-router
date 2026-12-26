@@ -27,9 +27,9 @@ ROUTER_LINE_CAP = 8082
 # and stale-learned diagnostics in status_snapshot, domain_autodetect, model_relay).
 # +77 lines: network_control.py preference cache and private log open (#324).
 # +96 lines for #318 Retry-After parsing/extension helpers over main baseline.
-# +1532 lines over 24270: feat/country-selector (geo.py, country pins, exit-map,
-# bulk import) + Windows native Win32/lock perf + macOS plist/fast-CLI/parallel proxy perf.
-ROOT_MODULE_LINE_CAP = 25802
+# +1559 lines over 24270: feat/country-selector (geo.py, country pins, exit-map,
+# bulk import), Windows/macOS perf, and #176/#225 underlay/SOCKS transition guards.
+ROOT_MODULE_LINE_CAP = 25829
 
 def _imported_names(path: Path) -> set[str]:
     tree = ast.parse(path.read_text())

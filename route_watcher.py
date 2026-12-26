@@ -75,13 +75,14 @@ FAILURE_RE = re.compile(
     r"tls|ssl|eof|network is unreachable|no route to host|i/o timeout)\b",
     re.IGNORECASE,
 )
-# #176: explicit underlay signals. These mean the local network path is
-# missing — rotation would reload the WireGuard lane and cancel live
-# sessions without addressing the cause.
+# #176: explicit underlay & tunnel-not-ready signals. Rotating then reloads
+# the WireGuard lane and cancels live sessions without addressing the cause.
 UNDERLAY_RE = re.compile(
-    r"\b(?:network is unreachable|no route to host|network unreachable)\b",
+    r"\b(?:network is unreachable|no route to host|network unreachable|"
+    r"tunnel[- ]not[- ]ready|wireguard.{0,40}not ready)\b",
     re.IGNORECASE,
 )
+UNDERLAY_MAX_AGE_SECONDS = 60
 _CONTEXT_CANCEL_RE = re.compile(r"\bcontext\s+cancel(?:ed|led)\b", re.IGNORECASE)
 
 
@@ -150,6 +151,8 @@ def _transport_failure_kind(line: str) -> str | None:
         if not re.search(r"\b(?:error|fatal)\b", line, re.IGNORECASE):
             return None
         return "context-canceled"
+    if UNDERLAY_RE.search(line):
+        return "underlay"
     if FAILURE_RE.search(line):
         return "transport"
     return None
@@ -171,6 +174,8 @@ def parse_line(line: str) -> dict | None:
         }
         if failure_kind:
             event["failure_kind"] = failure_kind
+            if failure_kind == "underlay":
+                event["underlay_signal"] = True
         if provider:
             event["provider"] = provider
         return event
@@ -669,14 +674,19 @@ def _underlay_healthy(root: Path, *, runner: Callable = subprocess.run) -> bool:
         payload = json.loads(result.stdout or "{}")
     except ValueError:
         return False
-    # #176: the controller's network probe fails open with
-    # connected=true, supported=false, identity="unavailable" when it cannot
-    # determine the underlay. That is UNKNOWN, not healthy: rotating here would
-    # reload the WireGuard lane during a missing/unknown network path. Keep the
-    # isinstance guard so a non-dict JSON payload cannot raise.
+    # #176: controller's network probe fails open with supported=false /
+    # identity="unavailable" when underlay is unknown; stale/malformed
+    # checked_at timestamps also read as unknown.
+    if not isinstance(payload, dict):
+        return False
+    checked_at = payload.get("checked_at")
+    if checked_at is not None:
+        if isinstance(checked_at, bool) or not isinstance(checked_at, (int, float)):
+            return False
+        if not (-5 <= (time.time() - float(checked_at)) <= UNDERLAY_MAX_AGE_SECONDS):
+            return False
     return bool(
-        isinstance(payload, dict)
-        and payload.get("connected")
+        payload.get("connected")
         and payload.get("supported") is not False
         and payload.get("identity") != "unavailable"
     )
@@ -876,9 +886,12 @@ def worker(root: Path, interval: float = DEFAULT_INTERVAL, *, sleep: Callable = 
                         provider = event.get("provider") or provider_for_host(root, host)
                         if provider:
                             last_provider[host] = provider
-                        if event.get("failure") and not _underlay_healthy(root):  # #176: defer before consuming the counter
+                        if event.get("failure") and (
+                            event.get("underlay_signal") or not _underlay_healthy(root)
+                        ):  # #176: defer before consuming the counter
                             append_event(root, {"kind": "rotation_deferred", "observed_at": time.time(),
-                                                "reason": "underlay_unavailable", "host": host})
+                                                "reason": "explicit_underlay_signal" if event.get("underlay_signal")
+                                                          else "underlay_unavailable", "host": host})
                         elif (
                             event.get("failure")
                             and guard.record_transport_failure(now, host)

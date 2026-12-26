@@ -4237,6 +4237,16 @@ def cmd_network_disconnect() -> int:
     return 0
 
 
+def _invalidate_proxy_egress() -> None:
+    """Drop cached proxy-provider egress records across network transitions (#225)."""
+    for name in list(_providers):
+        if is_proxy_provider(name):
+            try:
+                egress_record_path(name, proxy_profile_key(name)).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def cmd_network_reconnect() -> int:
     """Re-arm proxy-router after the Wi-Fi network returns."""
     if MANUAL_OFF_FILE.is_file():
@@ -4247,6 +4257,7 @@ def cmd_network_reconnect() -> int:
         return 2
     if load_config() != 0:
         return 1
+    _invalidate_proxy_egress()
     rc = _with_lock(lambda: engine_ensure(allow_network_off=True), timeout=5.0)
     if rc != 0:
         return rc
