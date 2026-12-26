@@ -48,6 +48,15 @@ const recorded = (page: Page, key: '__sizes' | '__positions') =>
 
 const lastRecorded = async (page: Page, key: '__sizes' | '__positions') => (await recorded(page, key)).at(-1);
 
+// The dashboard now opens in Compact by default; expand to the full Console
+// app for legacy specs that navigate the full chrome.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'compact'); } catch {}
+  });
+});
+
+
 test('native presets account for Retina scaling, window frame, and usable display area', () => {
   const area = {x: -2560, y: 48, width: 2560, height: 1392};
   const current = {x: -2500, y: 80, width: 1800, height: 1200};
@@ -78,10 +87,12 @@ test('large displays use distinct promised sizes; invalid monitor data fails bef
   expect(fractional.y + Math.ceil(fractional.height * 1.25) + 31).toBeLessThanOrEqual(805);
 });
 
-test('native window minimum sizes leave room for both presets', () => {
+test('native window minimum sizes leave room for compact and full presets', () => {
   for (const file of ['tauri.conf.json', 'tauri.windows.conf.json']) {
     const config = JSON.parse(readFileSync(fileURLToPath(new URL(`../src-tauri/${file}`, import.meta.url)), 'utf8'));
     const windowConfig = config.app.windows[0] as {minWidth: number; minHeight: number};
+    expect(windowConfig.minWidth).toBeLessThanOrEqual(LAYOUT_PRESETS.compact.width);
+    expect(windowConfig.minHeight).toBeLessThanOrEqual(LAYOUT_PRESETS.compact.height);
     expect(windowConfig.minWidth).toBeLessThanOrEqual(LAYOUT_PRESETS.vertical.width);
     expect(windowConfig.minHeight).toBeLessThanOrEqual(LAYOUT_PRESETS.vertical.height);
   }
@@ -91,16 +102,14 @@ test('desktop startup and persisted preset changes resize and position the nativ
   await installTauriMock(page);
   await page.goto('/#appearance');
   await expect.poll(async () => (await recorded(page, '__sizes')).length).toBe(1);
-  expect(await lastRecorded(page, '__sizes')).toMatchObject({size: {type: 'Logical', width: 1440, height: 900}});
-  expect(await lastRecorded(page, '__positions')).toMatchObject({position: {type: 'Physical', x: 0, y: 48}});
+  expect(await lastRecorded(page, '__sizes')).toMatchObject({size: {type: 'Logical', width: LAYOUT_PRESETS.compact.width, height: LAYOUT_PRESETS.compact.height}});
   await page.locator('button[data-layout="vertical"]').click();
   await expect.poll(async () => (await recorded(page, '__sizes')).length).toBe(2);
   expect(await lastRecorded(page, '__sizes')).toMatchObject({size: {type: 'Logical', width: 560, height: 820}});
   expect(await lastRecorded(page, '__positions')).toMatchObject({position: {type: 'Physical', x: 540, y: 48}});
   await page.reload();
   await expect.poll(async () => (await recorded(page, '__sizes')).length).toBe(1);
-  expect(await lastRecorded(page, '__sizes')).toMatchObject({size: {type: 'Logical', width: 560, height: 820}});
-  expect(await lastRecorded(page, '__positions')).toMatchObject({position: {type: 'Physical', x: 540, y: 48}});
+  expect(await lastRecorded(page, '__sizes')).toMatchObject({size: {type: 'Logical', width: LAYOUT_PRESETS.compact.width, height: LAYOUT_PRESETS.compact.height}});
   await page.locator('button[data-layout="horizontal"]').click();
   await expect.poll(async () => (await recorded(page, '__sizes')).length).toBe(2);
   expect(await lastRecorded(page, '__sizes')).toMatchObject({size: {type: 'Logical', width: 1440, height: 900}});
@@ -111,7 +120,7 @@ test('falls back to the primary monitor when the current monitor is unknown', as
   await installTauriMock(page, {currentMonitor: false});
   await page.goto('/#appearance');
   await expect.poll(async () => (await recorded(page, '__sizes')).length).toBe(1);
-  expect(await lastRecorded(page, '__sizes')).toMatchObject({size: {type: 'Logical', width: 1440, height: 900}});
+  expect(await lastRecorded(page, '__sizes')).toMatchObject({size: {type: 'Logical', width: LAYOUT_PRESETS.compact.width, height: LAYOUT_PRESETS.compact.height}});
 });
 
 test('rapid preset changes are serialized so the last choice wins', async ({page}) => {

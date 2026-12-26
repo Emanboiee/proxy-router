@@ -1,6 +1,15 @@
 import {test, expect} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
+// The dashboard now opens in Compact by default; expand to the full Console
+// app for legacy specs that navigate the full chrome.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'console'); } catch {}
+  });
+});
+
+
 /** C14 fixes: profile dropdown stays inside viewport; Overview offers a routes entry point. */
 async function chooseConsole(page: import('@playwright/test').Page, width: number): Promise<void> {
   if (width < 651) await page.locator('#menu').click();

@@ -1,6 +1,15 @@
 import { test, expect, type Page } from '@playwright/test';
 import { selectWeb } from './select-web';
 
+// The dashboard now opens in Compact by default; expand to the full Console
+// app for legacy specs that navigate the full chrome.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'console'); } catch {}
+  });
+});
+
+
 type Invoke = { command: string; payload?: unknown };
 
 // Desktop mock with a controllable live mode and an engine-advertised ruleset

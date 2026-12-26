@@ -10,6 +10,8 @@ import re
 import subprocess
 import urllib.parse
 
+_REAL_SUBPROCESS_RUN = subprocess.run
+
 
 def run_result(runner, command: list[str], **kwargs):
     """Call an injected subprocess runner without coupling helpers to globals."""
@@ -219,37 +221,52 @@ def proxy_endpoint_matches(state: dict, port: int, server: str = "127.0.0.1") ->
 
 def capture_proxy_aux(service: str, runner=subprocess.run) -> dict:
     """Capture PAC/WPAD/bypass metadata without storing proxy credentials."""
-    result: dict = {}
-    for key, command in {
-        "pac": ["networksetup", "-getautoproxyurl", service],
-        "wpad": ["networksetup", "-getproxyautodiscovery", service],
-        "bypass": ["networksetup", "-getproxybypassdomains", service],
-    }.items():
+    queries = (
+        ("pac", ["networksetup", "-getautoproxyurl", service]),
+        ("wpad", ["networksetup", "-getproxyautodiscovery", service]),
+        ("bypass", ["networksetup", "-getproxybypassdomains", service]),
+    )
+
+    def _query(item: tuple[str, list[str]]) -> tuple[str, dict] | None:
+        key, command = item
         try:
             probe = run_result(runner, command, capture_output=True, text=True, timeout=10)
-            if getattr(probe, "returncode", 0) == 0:
-                text = (getattr(probe, "stdout", "") or "").strip()
-                if key == "pac":
-                    enabled = re.search(r"^Enabled:\s*(Yes|No)\s*$", text, re.MULTILINE)
-                    url = re.search(r"^URL:\s*(\S+)\s*$", text, re.MULTILINE)
-                    safe_url = url.group(1) if url else None
-                    if safe_url:
-                        parsed = urllib.parse.urlsplit(safe_url)
-                        if parsed.username or parsed.password:
-                            safe_url = urllib.parse.urlunsplit((parsed.scheme, parsed.hostname or "",
-                                                                parsed.path, parsed.query, parsed.fragment))
-                    result[key] = {"enabled": enabled.group(1) == "Yes" if enabled else None,
-                                   "url": safe_url}
-                elif key == "wpad":
-                    enabled = re.search(r"^Enabled:\s*(Yes|No)\s*$", text, re.MULTILINE)
-                    result[key] = {"enabled": enabled.group(1) == "Yes" if enabled else None}
-                else:
-                    domains = [line.strip() for line in text.splitlines()
-                               if line.strip() and not line.lower().startswith((
-                                   "there aren't", "there are no", "enabled:"))]
-                    result[key] = {"domains": domains}
+            if getattr(probe, "returncode", 0) != 0:
+                return None
+            text = (getattr(probe, "stdout", "") or "").strip()
+            if key == "pac":
+                enabled = re.search(r"^Enabled:\s*(Yes|No)\s*$", text, re.MULTILINE)
+                url = re.search(r"^URL:\s*(\S+)\s*$", text, re.MULTILINE)
+                safe_url = url.group(1) if url else None
+                if safe_url:
+                    parsed = urllib.parse.urlsplit(safe_url)
+                    if parsed.username or parsed.password:
+                        safe_url = urllib.parse.urlunsplit((parsed.scheme, parsed.hostname or "",
+                                                            parsed.path, parsed.query, parsed.fragment))
+                return key, {"enabled": enabled.group(1) == "Yes" if enabled else None,
+                             "url": safe_url}
+            if key == "wpad":
+                enabled = re.search(r"^Enabled:\s*(Yes|No)\s*$", text, re.MULTILINE)
+                return key, {"enabled": enabled.group(1) == "Yes" if enabled else None}
+            domains = [line.strip() for line in text.splitlines()
+                       if line.strip() and not line.lower().startswith((
+                           "there aren't", "there are no", "enabled:"))]
+            return key, {"domains": domains}
         except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError):
-            continue
+            return None
+
+    result: dict = {}
+    if runner is _REAL_SUBPROCESS_RUN and subprocess.run is _REAL_SUBPROCESS_RUN:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for pair in pool.map(_query, queries):
+                if pair is not None:
+                    result[pair[0]] = pair[1]
+    else:
+        for item in queries:
+            pair = _query(item)
+            if pair is not None:
+                result[pair[0]] = pair[1]
     return result
 
 

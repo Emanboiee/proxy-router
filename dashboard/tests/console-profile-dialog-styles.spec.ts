@@ -1,6 +1,15 @@
 import {test, expect} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
+// The dashboard now opens in Compact by default; expand to the full Console
+// app for legacy specs that navigate the full chrome.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'console'); } catch {}
+  });
+});
+
+
 /** Council P1 — the profile editor opened from console Routes must use console tokens. */
 async function chooseConsole(page: import('@playwright/test').Page): Promise<void> {
   await page.setViewportSize({width: 1440, height: 900});

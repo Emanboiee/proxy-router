@@ -310,13 +310,21 @@ function polishHome(context: DashboardPresentation): void {
       ['Preset', configKnown ? String(context.config?.preset ?? 'Custom routing') : 'Unknown'],
       ['Providers', configKnown ? routeProviders.join(', ') || 'Direct' : 'Unknown'],
       ['Routing', configKnown ? `${routes.length} routes` : 'Unknown'],
-      ['Proxy HTTPS check', latencyCheckRunning ? 'Checking…' : freshMeasurement ? `${freshMeasurement.ms} ms · just now` : latencyCheckError || 'Click Refresh latency'],
+      ['Latency', latencyCheckRunning ? 'Checking…' : freshMeasurement ? `${freshMeasurement.ms} ms · just now` : latencyCheckError || 'Click Refresh latency'],
     ] : [
       ['Profile', profile?.name ?? 'Not configured'], ['Provider', provider?.name ?? 'Direct'],
       ['Routing', `${profile?.domains.length ?? 0} sites · sample`],
       ['Latency', provider?.latency == null ? 'Not measured' : `${provider.latency} ms · sample`],
     ];
-    values.forEach(([label, value]) => {const item = document.createElement('div'); const caption = document.createElement('span'); caption.textContent = label; const text = document.createElement('strong'); text.textContent = value; item.append(caption, text); strip.append(item);});
+    values.forEach(([label, value], index) => {
+      const item = document.createElement('div'); const caption = document.createElement('span'); caption.textContent = label;
+      const text = document.createElement('strong'); item.append(caption, text);
+      if (index === 3 && context.desktop && value === 'Click Refresh latency') {
+        text.textContent = '—';
+        const hint = document.createElement('span'); hint.className = 'sr-only-value'; hint.textContent = value; item.append(hint);
+      } else text.textContent = value;
+      strip.append(item);
+    });
     if (context.desktop) {
       const result = strip.lastElementChild!;
       result.setAttribute('title', 'HTTPS request to 1.1.1.1 through the local proxy. Routing rules choose the path. Includes TLS and response time; not ICMP ping. Expires after 60 seconds.');

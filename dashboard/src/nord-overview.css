@@ -1,0 +1,789 @@
+/* NordVPN-inspired Overview for Signal Console: a left locations panel with
+   status, power control, quick-pick flag chips, search and a dense country
+   list, beside a world map of installed exits. Scoped to console layout so
+   the other presets keep their existing styling. */
+
+:root[data-layout="console"] .nord-board {
+  display: grid;
+  grid-template-columns: minmax(400px, 440px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+/* Right side: compact map + compact throughput on top, sites/activity below.
+   The board stretches the selector to this column's height so there is no
+   dead black space under a shorter column. */
+/* Right side: a large NordVPN-proportioned map above a compact throughput
+   card. The selector stretches to this column's height, so both columns end
+   together with no empty column gap. */
+:root[data-layout="console"] .right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+:root[data-layout="console"] .nord-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+:root[data-layout="console"] .hero.nord-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-items: stretch;
+  place-items: stretch;
+  align-content: start;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  padding: 20px;
+  background: var(--console-card);
+  border: 1px solid var(--console-line);
+  border-radius: 16px;
+  text-align: left;
+}
+
+:root[data-layout="console"] .nord-hero-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+:root[data-layout="console"] .nord-place {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+:root[data-layout="console"] .nord-flag-lg {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-radius: 50%;
+  background: #171b21;
+  border: 1px solid var(--console-line);
+}
+
+:root[data-layout="console"] .nord-flag-lg .flag-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+:root[data-layout="console"] .nord-flag-lg .ui-icon,
+:root[data-layout="compact"] .nord-flag-lg .ui-icon { width: 28px; height: 28px; color: #8b8b8f; }
+
+:root[data-layout="console"] .nord-place-copy { min-width: 0; }
+
+:root[data-layout="console"] .nord-conn-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: .72rem;
+  color: var(--console-muted);
+}
+
+:root[data-layout="console"] .nord-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #555b66;
+}
+
+:root[data-layout="console"] .nord-dot.is-on {
+  background: #3ddc84;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #3ddc84 22%, transparent);
+}
+
+:root[data-layout="console"] .nord-hero .hero-country-name,
+:root[data-layout="compact"] .nord-hero .hero-country-name {
+  margin: 2px 0 0;
+  font-size: 1.6rem;
+  font-weight: 650;
+  letter-spacing: -.03em;
+  line-height: 1.15;
+  color: var(--console-ink);
+  overflow-wrap: anywhere;
+}
+
+:root[data-layout="console"] .nord-hero .hero-country-sub {
+  margin: 3px 0 0;
+  font-size: .78rem;
+  color: var(--console-muted);
+  overflow-wrap: anywhere;
+}
+
+:root[data-layout="console"] .nord-hero .power {
+  width: 84px;
+  height: 84px;
+  flex: 0 0 auto;
+}
+
+:root[data-layout="console"] .nord-hero .power .node .power-glyph {
+  width: 26px;
+  height: 26px;
+}
+
+:root[data-layout="console"] .nord-provider-line {
+  margin: 0;
+  font-size: .76rem;
+  color: var(--console-muted);
+}
+
+:root[data-layout="console"] .nord-locations {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 12px;
+  min-height: 0;
+  min-width: 0;
+}
+
+:root[data-layout="console"] .nord-quick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+:root[data-layout="console"] .nord-quick-chip {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  border: 1px solid var(--console-line);
+  background: #14171c;
+  cursor: pointer;
+}
+
+:root[data-layout="console"] .nord-quick-chip .flag-img {
+  display: block;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+:root[data-layout="console"] .nord-quick-chip .ui-icon,
+:root[data-layout="compact"] .nord-quick-chip .ui-icon { width: 20px; height: 20px; color: #8b8b8f; }
+
+:root[data-layout="console"] .nord-quick-chip:hover { background: #1b1f26; }
+:root[data-layout="console"] .nord-quick-chip.is-selected {
+  border-color: var(--console-accent);
+  background: color-mix(in srgb, var(--console-accent) 16%, #14171c);
+}
+
+:root[data-layout="console"] .nord-search-row { display: flex; align-items: center; gap: 8px; }
+:root[data-layout="console"] .nord-search-wrap { position: relative; flex: 1; min-width: 0; }
+
+:root[data-layout="console"] .nord-refresh-btn {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  min-height: 0;
+  flex: 0 0 auto;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--console-line);
+  background: #101216;
+  color: var(--console-muted);
+  cursor: pointer;
+}
+
+:root[data-layout="console"] .nord-refresh-btn:hover { background: #171b21; color: var(--console-ink); }
+:root[data-layout="console"] .nord-refresh-btn .ui-icon,
+:root[data-layout="compact"] .nord-refresh-btn .ui-icon { width: 17px; height: 17px; display: block; color: #8b8b8f; }
+
+:root[data-layout="console"] .nord-search {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 36px 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--console-line);
+  background: #101216;
+  color: var(--console-ink);
+  font-size: .86rem;
+}
+
+:root[data-layout="console"] .nord-search::placeholder { color: var(--console-muted); }
+:root[data-layout="console"] .nord-search:focus-visible { outline: 2px solid var(--console-accent); outline-offset: 1px; }
+
+:root[data-layout="console"] .nord-search-icon {
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  color: var(--console-muted);
+  pointer-events: none;
+}
+
+:root[data-layout="console"] .nord-search-icon .ui-icon,
+:root[data-layout="compact"] .nord-search-icon .ui-icon { width: 16px; height: 16px; display: block; }
+
+:root[data-layout="console"] .nord-country-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+:root[data-layout="console"] .nord-country-list li[hidden] { display: none; }
+
+:root[data-layout="console"] .nord-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--console-ink);
+  text-align: left;
+  font-size: .9rem;
+  cursor: pointer;
+}
+
+:root[data-layout="console"] .nord-row:hover { background: #16191e; }
+
+:root[data-layout="console"] .nord-row .country-flag {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-radius: 50%;
+  background: #171b21;
+}
+
+:root[data-layout="console"] .nord-row .country-flag .flag-img {
+  display: block;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+:root[data-layout="console"] .nord-row .country-flag .ui-icon,
+:root[data-layout="compact"] .nord-row .country-flag .ui-icon { width: 18px; height: 18px; color: #8b8b8f; }
+
+:root[data-layout="console"] .nord-row .country-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ISO code stays in the DOM for search/test contracts but the Nord-style row
+   shows the installed-exit count on the right instead. */
+:root[data-layout="console"] .nord-row .country-code { display: none; }
+
+:root[data-layout="console"] .nord-row[data-count]::after {
+  content: attr(data-count);
+  flex: 0 0 auto;
+  min-width: 24px;
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: #1a1e25;
+  color: var(--console-muted);
+  font-size: .72rem;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-layout="console"] .nord-row.is-selected,
+:root[data-layout="console"] .nord-row[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--console-accent) 12%, #101216);
+  box-shadow: inset 3px 0 0 var(--console-accent);
+}
+
+:root[data-layout="console"] .nord-row.is-selected[data-count]::after,
+:root[data-layout="console"] .nord-row[aria-pressed="true"][data-count]::after {
+  color: var(--console-accent);
+  background: color-mix(in srgb, var(--console-accent) 14%, #1a1e25);
+}
+
+:root[data-layout="console"] .nord-empty-match {
+  margin: 0;
+  padding: 6px 2px;
+  font-size: .76rem;
+  color: var(--console-muted);
+}
+
+:root[data-layout="console"] .nord-empty-title { margin: 0; font-size: .95rem; }
+:root[data-layout="console"] .nord-empty-note { margin: 0; font-size: .78rem; color: var(--console-muted); }
+
+:root[data-layout="console"] .nord-map-card { padding: 14px 16px 0; background: transparent; border: 0; }
+
+:root[data-layout="console"] .nord-map-summary {
+  font-size: .72rem;
+  color: var(--console-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-layout="console"] .nord-map-wrap {
+  position: relative;
+  aspect-ratio: 340 / 211.2;
+  width: 100%;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* Slight blue halo behind the landmass, no frame or border. */
+:root[data-layout="console"] .nord-map-wrap::before {
+  content: '';
+  position: absolute;
+  inset: 4% 2%;
+  background: radial-gradient(70% 70% at 48% 40%, #15263b 0%, transparent 72%);
+  pointer-events: none;
+}
+
+:root[data-layout="console"] .world-map {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+:root[data-layout="console"] .world-country {
+  fill: #141b25;
+  stroke: #090d13;
+  stroke-width: .14;
+}
+
+:root[data-layout="console"] .world-country.has-exits {
+  fill: #24425f;
+  cursor: pointer;
+}
+
+:root[data-layout="console"] .world-country.has-exits:hover { fill: #315a80; }
+
+:root[data-layout="console"] .world-country.is-pinned {
+  fill: #3a6b9a;
+  stroke: var(--console-accent);
+  stroke-width: .35;
+}
+
+:root[data-layout="console"] .map-pins { position: absolute; inset: 0; pointer-events: none; }
+
+:root[data-layout="console"] .map-pin {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+:root[data-layout="console"] .map-pin-dot {
+  display: block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--console-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--console-accent) 22%, transparent), 0 0 10px color-mix(in srgb, var(--console-accent) 35%, transparent);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+:root[data-layout="console"] .map-pin:hover .map-pin-dot,
+:root[data-layout="console"] .map-pin:focus-visible .map-pin-dot {
+  transform: scale(1.35);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--console-accent) 30%, transparent), 0 0 14px color-mix(in srgb, var(--console-accent) 50%, transparent);
+}
+
+:root[data-layout="console"] .map-pin:focus-visible { outline: 2px solid #ffffff; outline-offset: 1px; }
+
+:root[data-layout="console"] .map-pin.is-cluster .map-pin-dot {
+  width: 14px;
+  height: 14px;
+  background: #59a7ff;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #59a7ff 26%, transparent), 0 0 12px color-mix(in srgb, #59a7ff 40%, transparent);
+}
+
+:root[data-layout="console"] .map-pin.is-selected .map-pin-dot {
+  background: #ffffff;
+  box-shadow: 0 0 0 3px var(--console-accent), 0 0 0 6px color-mix(in srgb, var(--console-accent) 22%, transparent);
+}
+
+:root[data-layout="console"] .map-pin::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--console-line);
+  background: #0f141b;
+  color: var(--console-ink);
+  font-size: .7rem;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+:root[data-layout="console"] .map-pin:hover::after,
+:root[data-layout="console"] .map-pin:focus-visible::after { opacity: 1; }
+
+:root[data-layout="console"] .map-cluster-menu {
+  position: absolute;
+  z-index: 6;
+  transform: translate(-50%, 16px);
+  display: grid;
+  gap: 2px;
+  min-width: 176px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--console-line);
+  background: #0f141b;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .55);
+}
+
+:root[data-layout="console"] .map-cluster-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--console-ink);
+  font-size: .8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+:root[data-layout="console"] .map-cluster-item:hover,
+:root[data-layout="console"] .map-cluster-item:focus-visible { background: #1a2029; outline: none; }
+:root[data-layout="console"] .map-cluster-item[aria-pressed="true"] { color: var(--console-accent); }
+:root[data-layout="console"] .map-cluster-item .flag-img { display: block; width: 20px; height: 20px; flex: 0 0 auto; border-radius: 50%; object-fit: cover; }
+:root[data-layout="console"] .map-cluster-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-layout="console"] .map-cluster-count { color: var(--console-muted); font-size: .7rem; font-variant-numeric: tabular-nums; }
+
+/* Keep the sample Throughput card compact so it matches the small map card. */
+:root[data-layout="console"] .nord-throughput .spark { height: 120px; }
+
+@media (max-width: 1199px) {
+  /* Narrower windows stack the selector above the right-hand cards so no
+     empty column gap opens up under a shorter side. */
+  :root[data-layout="console"] .nord-board { grid-template-columns: minmax(0, 1fr); }
+  :root[data-layout="console"] .hero.nord-hero { height: auto; }
+  :root[data-layout="console"] .nord-locations { flex: none; }
+  :root[data-layout="console"] .nord-country-list { flex: none; max-height: min(24rem, 46dvh); }
+}
+
+@media (max-width: 900px) {
+  :root[data-layout="console"] .nord-lower { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 650px) {
+  :root[data-layout="console"] .hero.nord-hero { padding: 12px; gap: 8px; border-radius: 12px; }
+  :root[data-layout="console"] .nord-provider-line { font-size: .7rem; }
+  :root[data-layout="console"] .nord-flag-lg { width: 44px; height: 44px; }
+  :root[data-layout="console"] .nord-flag-lg .ui-icon { width: 22px; height: 22px; }
+  :root[data-layout="console"] .nord-refresh-btn { width: 38px; height: 38px; }
+  :root[data-layout="console"] .nord-hero .hero-country-name,
+:root[data-layout="compact"] .nord-hero .hero-country-name { font-size: 1.25rem; }
+  :root[data-layout="console"] .nord-hero .power { width: 64px; height: 64px; }
+  :root[data-layout="console"] .nord-hero .power .node .power-glyph { width: 22px; height: 22px; }
+  :root[data-layout="console"] .nord-quick-chip { width: 32px; height: 32px; }
+  :root[data-layout="console"] .nord-quick-chip .flag-img { width: 24px; height: 24px; }
+  :root[data-layout="console"] .nord-quick-chip .ui-icon { width: 17px; height: 17px; }
+  :root[data-layout="console"] .nord-search { min-height: 38px; font-size: .82rem; }
+  :root[data-layout="console"] .nord-country-list { max-height: 12rem; }
+  :root[data-layout="console"] .nord-row { min-height: 36px; padding: 4px 8px; font-size: .82rem; gap: 10px; }
+  :root[data-layout="console"] .nord-row .country-flag { width: 24px; height: 24px; }
+  :root[data-layout="console"] .nord-row .country-flag .flag-img { width: 24px; height: 24px; }
+  :root[data-layout="console"] .nord-map-card { padding: 10px 12px; }
+  :root[data-layout="console"] .map-pin { width: 22px; height: 22px; }
+  :root[data-layout="console"] .map-pin-dot { width: 10px; height: 10px; }
+  :root[data-layout="console"] .map-pin.is-cluster .map-pin-dot { width: 12px; height: 12px; }
+  :root[data-layout="console"] .map-cluster-menu { min-width: 158px; }
+  /* Keep the Throughput card above the map on phones so its chart stays in
+     the first viewport (and its hover tooltip stays reachable). */
+  :root[data-layout="console"] .right-col > .nord-throughput { order: 1; }
+  :root[data-layout="console"] .right-col > .nord-map-card { order: 2; }
+  :root[data-layout="console"] .nord-throughput .spark { height: 130px; }
+}
+
+/* Compact default: just the country selector + Connect button in a small
+   window. Use the Expand button (or Appearance) to open the full app. */
+:root[data-layout="compact"],
+html[data-layout="compact"]:has(.polished-preview),
+html[data-layout="compact"][data-scheme="light"]:has(.polished-preview) {
+  color-scheme: dark;
+  --console-bg: #000;
+  --console-ink: #fff;
+  --console-muted: #8b8b8f;
+  --console-line: #2a2a2c;
+  --console-card: #0c0c0d;
+  --console-accent: #d4ff62;
+  --canvas: #000; --surface: #0c0c0d; --raised: #141414; --raised-2: #1d1d1d;
+  --ink: #fff; --muted: #8b8b8f; --line: #2a2a2c; --line-strong: #75757e;
+  --accent: #d4ff62; --accent-strong: #b8e84c; --accent-ink: #0a0a08;
+  --shadow: none;
+}
+
+:root[data-layout="compact"] body,
+:root[data-layout="compact"] #app,
+:root[data-layout="compact"] .topbar {
+  background: #000 !important;
+  color: #fff;
+  background-image: none !important;
+}
+:root[data-layout="compact"] .topbar::before,
+:root[data-layout="compact"] .topbar::after { display: none !important; }
+
+:root[data-layout="compact"] #app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  height: 100dvh;
+}
+:root[data-layout="compact"] .rail,
+:root[data-layout="compact"] footer,
+:root[data-layout="compact"] .console-head,
+:root[data-layout="compact"] .console-title,
+:root[data-layout="compact"] .console-head-actions,
+:root[data-layout="compact"] .nord-lower { display: none !important; }
+
+:root[data-layout="compact"] .workspace {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: min(100%, 520px);
+  margin: 0 auto;
+}
+:root[data-layout="compact"] .topbar {
+  height: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-bottom: 0 !important;
+  overflow: visible;
+  background: transparent !important;
+}
+:root[data-layout="compact"] .topbar > *:not(#expand-app) { display: none !important; }
+:root[data-layout="compact"] #expand-app {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  z-index: 30;
+}
+:root[data-layout="compact"] #expand-app .ui-icon { width: 16px; height: 16px; }
+:root[data-layout="console"] #collapse-app { display: none !important; }
+:root[data-layout="compact"] main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 10px 10px;
+  background: #000 !important;
+  background-image: none !important;
+}
+html[data-layout="compact"] { background: #000; }
+:root[data-layout="compact"] .page-section {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  animation: none;
+}
+:root[data-layout="compact"] .page-section > * { animation: none; }
+:root[data-layout="compact"] .nord-board {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+:root[data-layout="compact"] .right-col { display: none; }
+
+:root[data-layout="compact"] .hero.nord-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
+  max-height: 760px;
+  width: 100%;
+  margin: 0;
+  padding: 16px 18px 18px;
+  gap: 14px;
+  border: 1px solid #2a2a2c;
+  background: #0c0c0d;
+  border-radius: 16px;
+  text-align: left;
+}
+:root[data-layout="compact"] .nord-hero-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-right: 42px;
+}
+:root[data-layout="compact"] .nord-place {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex: 1;
+}
+:root[data-layout="compact"] .nord-place-copy { min-width: 0; flex: 1; }
+:root[data-layout="compact"] .nord-flag-lg {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-radius: 50%;
+  background: #171b21;
+  border: 1px solid var(--console-line);
+}
+@media (max-width: 440px) {
+  :root[data-layout="compact"] .nord-flag-lg { width: 46px; height: 46px; }
+  :root[data-layout="compact"] .nord-hero .power { width: 66px; height: 66px; }
+  :root[data-layout="compact"] .nord-hero .hero-country-name { font-size: 1.35rem; }
+}
+:root[data-layout="compact"] .nord-flag-lg .flag-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+:root[data-layout="compact"] .nord-conn-line { display: inline-flex; align-items: center; gap: 6px; font-size: .75rem; color: #8b8b8f; }
+:root[data-layout="compact"] .nord-dot { width: 7px; height: 7px; border-radius: 50%; background: #555b66; flex: 0 0 auto; }
+:root[data-layout="compact"] .nord-dot.is-on { background: #3ddc84; box-shadow: 0 0 0 3px color-mix(in srgb, #3ddc84 22%, transparent); }
+:root[data-layout="compact"] .nord-hero .hero-country-name { margin: 2px 0 0; font-size: 1.55rem; font-weight: 650; letter-spacing: -.03em; line-height: 1.15; color: #fff; overflow-wrap: anywhere; }
+:root[data-layout="compact"] .nord-hero .hero-country-sub { margin: 3px 0 0; font-size: .8rem; color: #8b8b8f; overflow-wrap: anywhere; }
+:root[data-layout="compact"] .nord-provider-line { margin: 0; font-size: .78rem; color: #8b8b8f; }
+:root[data-layout="compact"] .nord-hero .power { position: relative; width: 80px; height: 80px; min-height: 0; flex: 0 0 auto; border: 0; border-radius: 50%; background: transparent; padding: 0; color: #8b8b8f; cursor: pointer; }
+:root[data-layout="compact"] .nord-hero .power:hover .track { stroke: #34363d; }
+:root[data-layout="compact"] .nord-hero .power svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+:root[data-layout="compact"] .nord-hero .power .track { fill: none; stroke: #232326; stroke-width: 6; }
+:root[data-layout="compact"] .nord-hero .power .arc { fill: none; stroke: var(--console-accent); stroke-width: 6; stroke-linecap: round; stroke-dasharray: 425 465; }
+:root[data-layout="compact"] .console-page[data-state="disconnected"] .power .arc { stroke: #555b66; }
+:root[data-layout="compact"] .nord-hero .power .node { position: absolute; inset: 0; display: grid; place-items: center; }
+:root[data-layout="compact"] .nord-hero .power .node .power-glyph { position: relative; width: 25px; height: 25px; fill: none; stroke: var(--console-accent); stroke-width: 2; stroke-linecap: round; transform: none; }
+:root[data-layout="compact"] .console-page[data-state="disconnected"] .power .node .power-glyph { stroke: #8b8b8f; }
+:root[data-layout="compact"] .nord-locations { display: flex; flex-direction: column; flex: 1; gap: 12px; min-height: 0; min-width: 0; }
+:root[data-layout="compact"] .nord-quick-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+:root[data-layout="compact"] .nord-quick-chip { display: grid; place-items: center; width: 36px; height: 36px; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid #2a2a2c; background: #14171c; overflow: hidden; cursor: pointer; }
+:root[data-layout="compact"] .nord-quick-chip:hover { background: #1b1f26; }
+:root[data-layout="compact"] .nord-quick-chip.is-selected { border-color: var(--console-accent); background: color-mix(in srgb, var(--console-accent) 16%, #14171c); }
+:root[data-layout="compact"] .nord-quick-chip .flag-img { display: block; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
+:root[data-layout="compact"] .nord-search-row { display: flex; align-items: center; gap: 8px; }
+:root[data-layout="compact"] .nord-search-wrap { position: relative; flex: 1; min-width: 0; }
+:root[data-layout="compact"] .nord-search { width: 100%; min-height: 42px; padding: 0 36px 0 12px; border-radius: 10px; border: 1px solid #2a2a2c; background: #101216; color: #fff; font-size: .86rem; }
+:root[data-layout="compact"] .nord-search::placeholder { color: #8b8b8f; }
+:root[data-layout="compact"] .nord-search:focus-visible { outline: 2px solid var(--console-accent); outline-offset: 1px; }
+:root[data-layout="compact"] .nord-search-icon { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; color: #8b8b8f; pointer-events: none; }
+:root[data-layout="compact"] .nord-refresh-btn { display: grid; place-items: center; width: 42px; height: 42px; min-height: 0; flex: 0 0 auto; padding: 0; border-radius: 10px; border: 1px solid #2a2a2c; background: #101216; color: #8b8b8f; cursor: pointer; }
+:root[data-layout="compact"] .nord-refresh-btn:hover { background: #171b21; color: #fff; }
+:root[data-layout="compact"] .nord-country-list { display: flex; flex-direction: column; flex: 1; gap: 4px; margin: 0; padding: 0; list-style: none; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+:root[data-layout="compact"] .nord-country-list li[hidden] { display: none; }
+:root[data-layout="compact"] .nord-row { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 6px 12px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: #fff; text-align: left; font-size: .92rem; cursor: pointer; }
+:root[data-layout="compact"] .nord-row:hover { background: #16191e; }
+:root[data-layout="compact"] .nord-row[aria-pressed="true"] { background: color-mix(in srgb, #d4ff62 12%, #101216); box-shadow: inset 3px 0 0 #d4ff62; }
+:root[data-layout="compact"] .nord-row .country-flag { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 auto; border-radius: 50%; overflow: hidden; background: #171b21; }
+:root[data-layout="compact"] .nord-row .country-flag .flag-img { display: block; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
+:root[data-layout="compact"] .nord-row .country-name { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-layout="compact"] .nord-row .country-code { display: none; }
+:root[data-layout="compact"] .nord-row[data-count]::after { content: attr(data-count); flex: 0 0 auto; min-width: 24px; padding: 3px 8px; border-radius: 99px; background: #1a1e25; color: #8b8b8f; font-size: .72rem; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+:root[data-layout="compact"] .nord-row[aria-pressed="true"][data-count]::after { color: var(--console-accent); background: color-mix(in srgb, var(--console-accent) 14%, #1a1e25); }
+:root[data-layout="compact"] .nord-empty-match { margin: 0; padding: 6px 2px; color: #8b8b8f; font-size: .78rem; }
+
+
+
+/* Floating expand affordance — the only chrome in compact mode. */
+#expand-app {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--console-line);
+  border-radius: 10px;
+  background: #14171c;
+  color: var(--console-muted);
+  cursor: pointer;
+}
+
+#expand-app:hover { background: #1b1f26; color: var(--console-ink); }
+#expand-app .ui-icon { width: 18px; height: 18px; display: block; }
+#expand-app[hidden] { display: none; }
+
+:root[data-layout="console"] .console-collapse-btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--console-line);
+  border-radius: 9px;
+  background: #14171c;
+  color: var(--console-muted);
+  cursor: pointer;
+}
+
+:root[data-layout="console"] .console-collapse-btn:hover { background: #1b1f26; color: var(--console-ink); }
+:root[data-layout="console"] .console-collapse-btn .ui-icon { width: 17px; height: 17px; display: block; }

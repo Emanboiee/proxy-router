@@ -91,6 +91,9 @@ struct LiveReading {
 #[derive(Default)]
 struct LiveStatus {
     reading: Mutex<LiveReading>,
+    /// Coalesces overlapping fast status refreshes (e.g. startup poller + UI fetch)
+    /// so we never spawn duplicate `router.py status --json --fast` processes.
+    refresh_gate: Mutex<()>,
     /// Last *fast-path* engine state (`None` before the first reading), so a
     /// fast down reading can be re-verified through the full status without
     /// probing on every poll.
@@ -157,6 +160,171 @@ impl LiveStatus {
     }
 }
 
+/// Run a blocking closure on Tauri's worker pool so WebView2 / UI threads never
+/// stall while Python or system commands execute.
+async fn run_blocking<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|error| format!("background worker failed: {error}"))?
+}
+
+fn read_router_json(root: &std::path::Path) -> Result<Value, String> {
+    let path = root.join("router.json");
+    let raw = std::fs::read_to_string(&path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    serde_json::from_str(&raw).map_err(|error| format!("invalid router.json: {error}"))
+}
+
+fn read_local_port(root: &std::path::Path) -> Result<u64, String> {
+    let parsed = read_router_json(root)?;
+    parsed
+        .get("port")
+        .and_then(Value::as_u64)
+        .filter(|port| *port > 0 && *port <= 65535)
+        .ok_or_else(|| "Invalid proxy port".to_string())
+}
+
+/// Read `rulesets/*.json` directly without spawning Python on every config poll.
+/// Mirrors `selective_tun.listing()` for the fields the dashboard picker needs.
+fn read_local_rulesets(root: &std::path::Path, parsed_config: &Value) -> Value {
+    let rulesets_dir = root.join("rulesets");
+    let Ok(entries) = std::fs::read_dir(&rulesets_dir) else {
+        return Value::Array(Vec::new());
+    };
+    let active_providers: std::collections::HashSet<String> = parsed_config
+        .get("providers")
+        .and_then(Value::as_object)
+        .map(|map| map.keys().cloned().collect())
+        .unwrap_or_default();
+    let default_provider = parsed_config
+        .get("vpn")
+        .and_then(|vpn| vpn.get("selective_provider"))
+        .and_then(Value::as_str)
+        .unwrap_or("cloudflare");
+    let fallback_map: std::collections::HashMap<String, String> =
+        std::fs::read_to_string(root.join("state").join("fallback"))
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|val| val.as_object().cloned())
+            .map(|map| {
+                map.into_iter()
+                    .filter_map(|(k, v)| {
+                        v.as_str()
+                            .or_else(|| v.get("provider").and_then(Value::as_str))
+                            .map(|target| (k, target.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+    let mut paths: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .collect();
+    paths.sort();
+
+    let mut items = Vec::new();
+    for path in paths {
+        let Some(stem) = path.file_stem().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !valid_slug(stem, 64) {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(data) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        let Some(cidrs) = data.get("ip_cidr").and_then(Value::as_array) else {
+            continue;
+        };
+        if cidrs.is_empty()
+            || cidrs
+                .iter()
+                .any(|entry| entry.as_str().is_none_or(str::is_empty))
+        {
+            continue;
+        }
+        let provider = data
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or(default_provider);
+        let effective = fallback_map
+            .get(provider)
+            .map(String::as_str)
+            .unwrap_or(provider);
+        let usable = active_providers.contains(effective);
+        let mut safe = serde_json::Map::new();
+        safe.insert("name".into(), Value::String(stem.to_string()));
+        safe.insert("provider".into(), Value::String(provider.to_string()));
+        safe.insert(
+            "description".into(),
+            Value::String(
+                data.get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            ),
+        );
+        safe.insert("usable".into(), Value::Bool(usable));
+        safe.insert("cidr_count".into(), Value::from(cidrs.len()));
+        items.push(Value::Object(safe));
+    }
+    Value::Array(items)
+}
+
+/// Read the `routing` view directly from `router.json` (mirrors `router.py routing_state()`).
+fn read_local_routing(root: &std::path::Path) -> Result<Value, String> {
+    let parsed = read_router_json(root)?;
+    let routing = parsed.get("routing").and_then(Value::as_object);
+    let mode = routing
+        .and_then(|r| r.get("mode"))
+        .and_then(Value::as_str)
+        .unwrap_or("default");
+    let string_list = |key: &str| -> Value {
+        Value::Array(
+            routing
+                .and_then(|r| r.get(key))
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| Value::String(s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        )
+    };
+    let default_provider = routing
+        .and_then(|r| r.get("default_provider"))
+        .and_then(Value::as_str)
+        .map(|s| Value::String(s.to_string()))
+        .unwrap_or(Value::Null);
+    let health_order = routing
+        .and_then(|r| r.get("health_order"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Ok(serde_json::json!({
+        "mode": mode,
+        "direct_domains": string_list("direct_domains"),
+        "vpn_domains": string_list("vpn_domains"),
+        "default_provider": default_provider,
+        "health_order": health_order,
+    }))
+}
+
+fn parse_controller_json(output: &str, context: &str) -> Result<Value, String> {
+    serde_json::from_str::<Value>(output)
+        .map_err(|error| format!("invalid JSON from {context}: {error}"))
+}
+
 /// Seconds between live controller polls.
 ///
 /// The poll spawns the Python CLI, so this is the engine's background cost:
@@ -177,22 +345,46 @@ fn get_preview_status() -> Result<serde_json::Value, String> {
 /// Explicit, bounded HTTPS timing through the local proxy listener.
 #[tauri::command]
 async fn measure_proxy_latency() -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let config = get_config()?;
-        let port = config.get("port").and_then(Value::as_u64).filter(|port| *port > 0 && *port <= 65535)
-            .ok_or_else(|| "Invalid proxy port".to_string())?;
-        let output = std::process::Command::new("curl")
-            .args(["--disable", "--silent", "--show-error", "--fail", "--noproxy", "",
-                "--proxy", &format!("http://127.0.0.1:{port}"), "--connect-timeout", "3",
-                "--max-time", "8", "--output", if cfg!(windows) { "NUL" } else { "/dev/null" },
-                "--write-out", "%{time_total}", "https://1.1.1.1/cdn-cgi/trace"])
-            .output().map_err(|_| "Could not launch curl for latency check".to_string())?;
-        if !output.status.success() { return Err("Latency check failed or timed out; connection was not changed.".to_string()); }
-        let seconds: f64 = String::from_utf8_lossy(&output.stdout).trim().parse()
+    run_blocking(|| {
+        let root = controller::router_root();
+        let port = read_local_port(&root)?;
+        let mut command = std::process::Command::new("curl");
+        command.args([
+            "--disable",
+            "--silent",
+            "--show-error",
+            "--fail",
+            "--noproxy",
+            "",
+            "--proxy",
+            &format!("http://127.0.0.1:{port}"),
+            "--connect-timeout",
+            "3",
+            "--max-time",
+            "8",
+            "--output",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+            "--write-out",
+            "%{time_total}",
+            "https://1.1.1.1/cdn-cgi/trace",
+        ]);
+        controller::hide_window(&mut command);
+        let output = command
+            .output()
+            .map_err(|_| "Could not launch curl for latency check".to_string())?;
+        if !output.status.success() {
+            return Err("Latency check failed or timed out; connection was not changed.".to_string());
+        }
+        let seconds: f64 = String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse()
             .map_err(|_| "Invalid latency result".to_string())?;
-        if !seconds.is_finite() || seconds < 0.0 { return Err("Invalid latency result".to_string()); }
+        if !seconds.is_finite() || seconds < 0.0 {
+            return Err("Invalid latency result".to_string());
+        }
         Ok(serde_json::json!({"latency_ms": (seconds * 1000.0).round()}))
-    }).await.map_err(|_| "Latency worker failed".to_string())?
+    })
+    .await
 }
 
 fn show_dashboard<R: Runtime>(app: &AppHandle<R>) {
@@ -238,7 +430,40 @@ fn apply_tray_state<R: Runtime>(app: &AppHandle<R>, state: &str) -> Result<(), S
 }
 
 /// Poll the controller once and publish the result to the tray and the UI.
+///
+/// Overlapping fast refreshes coalesce on `LiveStatus::refresh_gate` so startup
+/// and periodic polls never launch redundant `python.exe status` processes.
 fn refresh_live_status<R: Runtime>(
+    app: &AppHandle<R>,
+    full: bool,
+) -> (String, Option<Value>, Option<String>) {
+    refresh_live_status_opts(app, full, true)
+}
+
+fn refresh_live_status_opts<R: Runtime>(
+    app: &AppHandle<R>,
+    full: bool,
+    force_spawn: bool,
+) -> (String, Option<Value>, Option<String>) {
+    let live_state = app.try_state::<LiveStatus>();
+    let _guard = live_state
+        .as_ref()
+        .and_then(|live| live.refresh_gate.lock().ok());
+    if !full && !force_spawn {
+        if let Some(live) = live_state.as_ref() {
+            let (state, Some(payload), _, age) = live.snapshot() else {
+                // Fall through when no reading is cached yet.
+                return run_refresh_locked(app, full);
+            };
+            if age.map(|ms| ms < CACHE_FRESH_MS).unwrap_or(false) {
+                return (state, Some(payload), None);
+            }
+        }
+    }
+    run_refresh_locked(app, full)
+}
+
+fn run_refresh_locked<R: Runtime>(
     app: &AppHandle<R>,
     full: bool,
 ) -> (String, Option<Value>, Option<String>) {
@@ -301,11 +526,15 @@ fn refresh_live_status<R: Runtime>(
 /// controller; otherwise a reading younger than [`CACHE_FRESH_MS`] is returned
 /// as-is, so a click never waits on a CLI spawn the poller just paid for.
 #[tauri::command]
-fn get_live_status<R: Runtime>(app: AppHandle<R>, force: Option<bool>) -> Result<Value, String> {
-    if !force.unwrap_or(false) {
+async fn get_live_status<R: Runtime>(
+    app: AppHandle<R>,
+    force: Option<bool>,
+) -> Result<Value, String> {
+    let force_refresh = force.unwrap_or(false);
+    if !force_refresh {
         if let Some(live) = app.try_state::<LiveStatus>() {
             let (state, Some(payload), _, age) = live.snapshot() else {
-                return after_refresh(&app);
+                return run_blocking(move || after_refresh(&app, false)).await;
             };
             if age.map(|ms| ms < CACHE_FRESH_MS).unwrap_or(false) {
                 return Ok(serde_json::json!({
@@ -314,11 +543,11 @@ fn get_live_status<R: Runtime>(app: AppHandle<R>, force: Option<bool>) -> Result
             }
         }
     }
-    after_refresh(&app)
+    run_blocking(move || after_refresh(&app, force_refresh)).await
 }
 
-fn after_refresh<R: Runtime>(app: &AppHandle<R>) -> Result<Value, String> {
-    let (state, payload, detail) = refresh_live_status(app, false);
+fn after_refresh<R: Runtime>(app: &AppHandle<R>, force_spawn: bool) -> Result<Value, String> {
+    let (state, payload, detail) = refresh_live_status_opts(app, false, force_spawn);
     match payload {
         Some(value) => Ok(serde_json::json!({"state": state, "status": value, "age_ms": 0})),
         None => Err(detail.unwrap_or_else(|| "Controller unavailable".to_string())),
@@ -370,11 +599,7 @@ fn action_args(action: &str, payload: Option<&Value>) -> Result<Vec<String>, Str
     }
 }
 
-// `(async)` keeps the invoke signature the frontend already uses, but runs the
-// blocking controller spawn and the post-mutation full-status refresh off the
-// main thread so the window never freezes.
-#[tauri::command(async)]
-fn run_router_action<R: Runtime>(app: AppHandle<R>, action: String) -> Result<String, String> {
+fn run_router_action_sync<R: Runtime>(app: &AppHandle<R>, action: String) -> Result<String, String> {
     let payload = app
         .try_state::<LiveStatus>()
         .and_then(|live| live.snapshot().1);
@@ -384,28 +609,37 @@ fn run_router_action<R: Runtime>(app: AppHandle<R>, action: String) -> Result<St
     let output = controller::run_controller(&root, &borrowed)?;
     // A mutation may have brought up a helper-managed TUN engine that --fast
     // cannot see; verify once through the full status like the Python tray.
-    refresh_live_status(&app, true);
+    refresh_live_status(app, true);
     Ok(output)
+}
+
+#[tauri::command]
+async fn run_router_action<R: Runtime>(app: AppHandle<R>, action: String) -> Result<String, String> {
+    run_blocking(move || run_router_action_sync(&app, action)).await
 }
 
 /// Presets the dashboard may apply. Keeps the command from being a generic
 /// CLI passthrough while still letting an explicit profile choice stick.
 const ALLOWED_PRESETS: [&str; 4] = ["opencode", "school-warp", "roblox", "default"];
 
-/// Apply a named preset to the live config and reload the engine.
-///
-/// Profile switches in the window used to be browser-local only, so the tray
-/// kept reporting the old real state and the UI looked like it "reverted".
-#[tauri::command(async)]
-fn apply_preset(app: AppHandle, name: String) -> Result<String, String> {
+fn apply_preset_sync<R: Runtime>(app: &AppHandle<R>, name: String) -> Result<String, String> {
     if !ALLOWED_PRESETS.contains(&name.as_str()) {
         return Err(format!("unsupported preset: {name}"));
     }
     let root = controller::router_root();
     let applied = controller::run_controller(&root, &["setup", "--preset", &name])?;
     controller::run_controller(&root, &["reload"])?;
-    refresh_live_status(&app, true);
+    refresh_live_status(app, true);
     Ok(applied)
+}
+
+/// Apply a named preset to the live config and reload the engine.
+///
+/// Profile switches in the window used to be browser-local only, so the tray
+/// kept reporting the old real state and the UI looked like it "reverted".
+#[tauri::command]
+async fn apply_preset(app: AppHandle, name: String) -> Result<String, String> {
+    run_blocking(move || apply_preset_sync(&app, name)).await
 }
 
 /// Destination rulesets are engine-defined. Only names the engine advertised
@@ -435,23 +669,27 @@ fn select_ruleset_args(name: &str) -> Vec<String> {
 
 /// Apply a destination ruleset for selective TUN. This chooses which sites and
 /// services use the tunnel - destination-based routing, not per-app routing.
-#[tauri::command(async)]
-fn select_ruleset(app: AppHandle, name: String) -> Result<String, String> {
-    let root = controller::router_root();
-    let listing = controller::json_command(&root, &["vpn", "rulesets"])?;
-    if !valid_ruleset_name(&name, &listing) {
-        return Err(format!("unsupported ruleset: {name}"));
-    }
-    let args = select_ruleset_args(&name);
-    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-    // controller::run_controller is the shared bridge that spawns the pinned
-    // interpreter via controller::run_controller_with_python - no shell and no
-    // arbitrary argv from the webview.
-    let output = controller::run_controller(&root, &borrowed)?;
-    // A mutation may have brought up a helper-managed TUN engine that --fast
-    // cannot see; verify once through the full status like the Python tray.
-    refresh_live_status(&app, true);
-    Ok(output)
+#[tauri::command]
+async fn select_ruleset(app: AppHandle, name: String) -> Result<String, String> {
+    run_blocking(move || {
+        let root = controller::router_root();
+        let parsed = read_router_json(&root)?;
+        let listing = serde_json::json!({ "rulesets": read_local_rulesets(&root, &parsed) });
+        if !valid_ruleset_name(&name, &listing) {
+            return Err(format!("unsupported ruleset: {name}"));
+        }
+        let args = select_ruleset_args(&name);
+        let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+        // controller::run_controller is the shared bridge that spawns the pinned
+        // interpreter via controller::run_controller_with_python - no shell and no
+        // arbitrary argv from the webview.
+        let output = controller::run_controller(&root, &borrowed)?;
+        // A mutation may have brought up a helper-managed TUN engine that --fast
+        // cannot see; verify once through the full status like the Python tray.
+        refresh_live_status(&app, true);
+        Ok(output)
+    })
+    .await
 }
 
 /// Keep the webview config contract narrow, including inside nested objects.
@@ -628,24 +866,21 @@ fn valid_slug(value: &str, max: usize) -> bool {
 }
 
 /// Redacted router.json view for Profiles / Providers / Routing / Settings.
-#[tauri::command]
-fn get_config() -> Result<Value, String> {
+/// Reads `router.json` and `rulesets/*.json` directly in Rust (< 1ms, no Python spawn).
+fn get_config_sync() -> Result<Value, String> {
     let root = controller::router_root();
-    let path = root.join("router.json");
-    let raw = std::fs::read_to_string(&path)
-        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
-    let parsed: Value = serde_json::from_str(&raw)
-        .map_err(|error| format!("invalid router.json: {error}"))?;
+    let parsed = read_router_json(&root)?;
     let mut config = dashboard_config(&parsed);
-    // The ruleset catalogue is engine output, not router.json. A failed
-    // listing still yields a usable settings page with an empty picker.
-    let rulesets = controller::json_command(&root, &["vpn", "rulesets"])
-        .map(|listing| dashboard_rulesets(&listing))
-        .unwrap_or_else(|_| Value::Array(Vec::new()));
+    let rulesets = read_local_rulesets(&root, &parsed);
     if let Some(vpn) = config.get_mut("vpn").and_then(Value::as_object_mut) {
         vpn.insert("rulesets".into(), rulesets);
     }
     Ok(config)
+}
+
+#[tauri::command]
+async fn get_config() -> Result<Value, String> {
+    run_blocking(get_config_sync).await
 }
 
 /// Live network detection: current Wi-Fi + the SSID -> preset mapping.
@@ -653,18 +888,38 @@ fn get_config() -> Result<Value, String> {
 /// The Python worker owns switching; this thread only publishes identity.
 #[cfg(target_os = "macos")]
 fn start_network_identity_observer(root: std::path::PathBuf) {
-    std::thread::spawn(move || loop {
-        if let Some(ssid) = wifi_identity::ssid() {
-            let _ = controller::run_controller(
-                &root, &["network-preset", "observe", "--ssid", &ssid],
-            );
+    // Poll native CoreWLAN (<0.3ms, zero process spawn) every 5s and only
+    // invoke `network-preset observe` when the SSID changed or >=20s elapsed
+    // (well inside network_control.observed_ssid's 30s TTL).
+    std::thread::spawn(move || {
+        let mut last_ssid: Option<String> = None;
+        let mut last_observed: Option<Instant> = None;
+        loop {
+            if let Some(ssid) = wifi_identity::ssid() {
+                let changed = last_ssid.as_deref() != Some(ssid.as_str());
+                let stale = last_observed
+                    .map(|at| at.elapsed() >= Duration::from_secs(20))
+                    .unwrap_or(true);
+                if changed || stale {
+                    if controller::run_controller(
+                        &root,
+                        &["network-preset", "observe", "--ssid", &ssid],
+                    )
+                    .is_ok()
+                    {
+                        last_ssid = Some(ssid);
+                        last_observed = Some(Instant::now());
+                    }
+                }
+            } else {
+                last_ssid = None;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
         }
-        std::thread::sleep(std::time::Duration::from_secs(10));
     });
 }
 
-#[tauri::command]
-fn get_network() -> Result<Value, String> {
+fn get_network_sync() -> Result<Value, String> {
     let root = controller::router_root();
     let native_ssid = wifi_identity::ssid();
     let mut presets = if let Some(ref ssid) = native_ssid {
@@ -684,25 +939,36 @@ fn get_network() -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn reveal_network(app: AppHandle) -> Result<Value, String> {
-    app.run_on_main_thread(wifi_identity::request_permission)
-        .map_err(|e| e.to_string())?;
-    get_network()
+async fn get_network() -> Result<Value, String> {
+    run_blocking(get_network_sync).await
 }
 
 #[tauri::command]
-fn set_network_disconnect(state: String) -> Result<Value, String> {
+async fn reveal_network(app: AppHandle) -> Result<Value, String> {
+    app.run_on_main_thread(wifi_identity::request_permission)
+        .map_err(|e| e.to_string())?;
+    run_blocking(get_network_sync).await
+}
+
+#[tauri::command]
+async fn set_network_disconnect(state: String) -> Result<Value, String> {
     if state != "on" && state != "off" {
         return Err("state must be on or off".into());
     }
-    let root = controller::router_root();
-    controller::run_controller(&root, &["network-preset", "disconnect", "--state", &state])?;
-    controller::json_command(&root, &["network-preset", "show"])
+    run_blocking(move || {
+        let root = controller::router_root();
+        let out = controller::run_controller(
+            &root,
+            &["network-preset", "disconnect", "--state", &state],
+        )?;
+        parse_controller_json(&out, "network-preset disconnect")
+    })
+    .await
 }
 
 /// Map the current (or a named) Wi-Fi network to a preset.
 #[tauri::command]
-fn set_network_preset(ssid: String, preset: String) -> Result<Value, String> {
+async fn set_network_preset(ssid: String, preset: String) -> Result<Value, String> {
     if !valid_slug(&ssid, 255) {
         return Err("network name must be 1-255 characters without control characters".into());
     }
@@ -712,64 +978,77 @@ fn set_network_preset(ssid: String, preset: String) -> Result<Value, String> {
                 .into(),
         );
     }
-    let root = controller::router_root();
-    controller::run_controller(
-        &root,
-        &[
-            "network-preset",
-            "set",
-            "--ssid",
-            &ssid,
-            "--preset",
-            &preset,
-        ],
-    )?;
-    controller::json_command(&root, &["network-preset", "show"])
+    run_blocking(move || {
+        let root = controller::router_root();
+        let out = controller::run_controller(
+            &root,
+            &[
+                "network-preset",
+                "set",
+                "--ssid",
+                &ssid,
+                "--preset",
+                &preset,
+            ],
+        )?;
+        parse_controller_json(&out, "network-preset set")
+    })
+    .await
 }
 
 /// Enable or disable automatic preset switching on network change.
 #[tauri::command]
-fn set_network_auto(state: String) -> Result<Value, String> {
+async fn set_network_auto(state: String) -> Result<Value, String> {
     if state != "on" && state != "off" {
         return Err("state must be 'on' or 'off'".into());
     }
-    let root = controller::router_root();
-    controller::run_controller(&root, &["network-preset", "auto", "--state", &state])?;
-    controller::json_command(&root, &["network-preset", "show"])
+    run_blocking(move || {
+        let root = controller::router_root();
+        let out = controller::run_controller(&root, &["network-preset", "auto", "--state", &state])?;
+        parse_controller_json(&out, "network-preset auto")
+    })
+    .await
 }
 
 /// Remove a Wi-Fi network's preset mapping.
 #[tauri::command]
-fn remove_network_preset(ssid: String) -> Result<Value, String> {
+async fn remove_network_preset(ssid: String) -> Result<Value, String> {
     if !valid_slug(&ssid, 255) {
         return Err("network name must be 1-255 characters without control characters".into());
     }
-    let root = controller::router_root();
-    controller::run_controller(&root, &["network-preset", "remove", "--ssid", &ssid])?;
-    controller::json_command(&root, &["network-preset", "show"])
+    run_blocking(move || {
+        let root = controller::router_root();
+        let out =
+            controller::run_controller(&root, &["network-preset", "remove", "--ssid", &ssid])?;
+        parse_controller_json(&out, "network-preset remove")
+    })
+    .await
 }
 
-/// Effective routing mode and lists (`router.py routing show`).
+/// Effective routing mode and lists (read directly from router.json, no Python spawn).
 #[tauri::command]
-fn get_routing() -> Result<Value, String> {
-    let root = controller::router_root();
-    controller::json_command(&root, &["routing", "show"])
+async fn get_routing() -> Result<Value, String> {
+    run_blocking(|| read_local_routing(&controller::router_root())).await
 }
 
-/// Switch the routing mode (safe-list | vpn-list | default).
-#[tauri::command]
-fn set_routing_mode(mode: String) -> Result<Value, String> {
+fn set_routing_mode_sync(mode: String) -> Result<Value, String> {
     if !matches!(mode.as_str(), "safe-list" | "vpn-list" | "default") {
         return Err(format!("unsupported routing mode: {mode}"));
     }
     let root = controller::router_root();
-    controller::run_controller(&root, &["routing", "set", "--mode", &mode])?;
-    controller::json_command(&root, &["routing", "show"])
+    let out = controller::run_controller(&root, &["routing", "set", "--mode", &mode])?;
+    parse_controller_json(&out, "routing set")
+}
+
+/// Switch the routing mode (safe-list | vpn-list | default).
+#[tauri::command]
+async fn set_routing_mode(mode: String) -> Result<Value, String> {
+    run_blocking(move || set_routing_mode_sync(mode)).await
 }
 
 /// Add a domain route to a provider.
 #[tauri::command]
-fn add_route(domain: String, provider: String, id: Option<String>) -> Result<Value, String> {
+async fn add_route(domain: String, provider: String, id: Option<String>) -> Result<Value, String> {
     if !valid_slug(&domain, 253) || domain.contains("..") {
         return Err("domain must be a hostname of 1-253 characters".into());
     }
@@ -778,43 +1057,52 @@ fn add_route(domain: String, provider: String, id: Option<String>) -> Result<Val
             "provider must be 1-64 characters of letters, digits, dot, dash or underscore".into(),
         );
     }
-    let root = controller::router_root();
-    let mut args = vec![
-        "add",
-        "--domain",
-        domain.as_str(),
-        "--provider",
-        provider.as_str(),
-    ];
-    if let Some(id) = id
+    let trimmed_id = id
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-    {
-        if !valid_slug(id, 64) {
+        .map(str::to_string);
+    if let Some(ref clean_id) = trimmed_id {
+        if !valid_slug(clean_id, 64) {
             return Err(
                 "route id must be 1-64 characters of letters, digits, dot, dash or underscore"
                     .into(),
             );
         }
-        args.push("--id");
-        args.push(id);
     }
-    controller::run_controller(&root, &args)?;
-    Ok(serde_json::json!({ "added": domain }))
+    run_blocking(move || {
+        let root = controller::router_root();
+        let mut args = vec![
+            "add",
+            "--domain",
+            domain.as_str(),
+            "--provider",
+            provider.as_str(),
+        ];
+        if let Some(ref clean_id) = trimmed_id {
+            args.push("--id");
+            args.push(clean_id.as_str());
+        }
+        controller::run_controller(&root, &args)?;
+        Ok(serde_json::json!({ "added": domain }))
+    })
+    .await
 }
 
 /// Remove a route by id.
 #[tauri::command]
-fn remove_route(id: String) -> Result<Value, String> {
+async fn remove_route(id: String) -> Result<Value, String> {
     if !valid_slug(&id, 64) {
         return Err(
             "route id must be 1-64 characters of letters, digits, dot, dash or underscore".into(),
         );
     }
-    let root = controller::router_root();
-    controller::run_controller(&root, &["remove", &id])?;
-    Ok(serde_json::json!({ "removed": id }))
+    run_blocking(move || {
+        let root = controller::router_root();
+        controller::run_controller(&root, &["remove", &id])?;
+        Ok(serde_json::json!({ "removed": id }))
+    })
+    .await
 }
 
 /// Dashboard CRUD is served by a small allowlisted router.py surface. These
@@ -827,84 +1115,235 @@ fn dashboard_json(args: &[&str]) -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn get_dashboard_state() -> Result<Value, String> {
-    dashboard_json(&["dashboard", "state"])
+async fn get_dashboard_state() -> Result<Value, String> {
+    run_blocking(|| dashboard_json(&["dashboard", "state"])).await
 }
 
 #[tauri::command]
-fn save_dashboard_profile(profile: Value, profile_id: Option<String>) -> Result<Value, String> {
-    let data = serde_json::to_string(&profile).map_err(|error| error.to_string())?;
-    let root = controller::router_root();
-    let mut args = vec!["dashboard", "profile-save", "--json", data.as_str()];
-    if let Some(id) = profile_id.as_deref() {
-        args.extend(["--id", id]);
-    }
-    let output = controller::run_controller(&root, &args)?;
-    serde_json::from_str(&output).map_err(|error| format!("invalid dashboard response: {error}"))
+async fn save_dashboard_profile(
+    profile: Value,
+    profile_id: Option<String>,
+) -> Result<Value, String> {
+    run_blocking(move || {
+        let data = serde_json::to_string(&profile).map_err(|error| error.to_string())?;
+        let root = controller::router_root();
+        let mut args = vec!["dashboard", "profile-save", "--json", data.as_str()];
+        if let Some(id) = profile_id.as_deref() {
+            args.extend(["--id", id]);
+        }
+        let output = controller::run_controller(&root, &args)?;
+        serde_json::from_str(&output)
+            .map_err(|error| format!("invalid dashboard response: {error}"))
+    })
+    .await
 }
 
 #[tauri::command]
-fn delete_dashboard_profile(profile_id: String) -> Result<Value, String> {
-    dashboard_json(&["dashboard", "profile-delete", "--id", &profile_id])
+async fn delete_dashboard_profile(profile_id: String) -> Result<Value, String> {
+    run_blocking(move || dashboard_json(&["dashboard", "profile-delete", "--id", &profile_id]))
+        .await
 }
 
 #[tauri::command]
-fn apply_dashboard_profile(profile_id: String) -> Result<Value, String> {
-    dashboard_json(&["dashboard", "profile-apply", "--id", &profile_id])
+async fn apply_dashboard_profile(profile_id: String) -> Result<Value, String> {
+    run_blocking(move || dashboard_json(&["dashboard", "profile-apply", "--id", &profile_id])).await
 }
 
 #[tauri::command]
-fn save_dashboard_provider(
+async fn save_dashboard_provider(
     provider: Value,
     provider_id: Option<String>,
     source_path: Option<String>,
 ) -> Result<Value, String> {
-    let data = serde_json::to_string(&provider).map_err(|error| error.to_string())?;
-    let root = controller::router_root();
-    let mut args = vec!["dashboard", "provider-save", "--json", data.as_str()];
-    if let Some(id) = provider_id.as_deref() {
-        args.extend(["--id", id]);
-    }
-    if let Some(path) = source_path.as_deref() {
-        args.extend(["--path", path]);
-    }
-    let output = controller::run_controller(&root, &args)?;
-    serde_json::from_str(&output).map_err(|error| format!("invalid dashboard response: {error}"))
+    run_blocking(move || {
+        let data = serde_json::to_string(&provider).map_err(|error| error.to_string())?;
+        let root = controller::router_root();
+        let mut args = vec!["dashboard", "provider-save", "--json", data.as_str()];
+        if let Some(id) = provider_id.as_deref() {
+            args.extend(["--id", id]);
+        }
+        if let Some(path) = source_path.as_deref() {
+            args.extend(["--path", path]);
+        }
+        let output = controller::run_controller(&root, &args)?;
+        serde_json::from_str(&output)
+            .map_err(|error| format!("invalid dashboard response: {error}"))
+    })
+    .await
 }
 
 #[tauri::command]
-fn delete_dashboard_provider(provider_id: String) -> Result<Value, String> {
-    dashboard_json(&["dashboard", "provider-delete", "--id", &provider_id])
+async fn delete_dashboard_provider(provider_id: String) -> Result<Value, String> {
+    run_blocking(move || dashboard_json(&["dashboard", "provider-delete", "--id", &provider_id]))
+        .await
 }
 
 #[tauri::command]
-fn manage_dashboard_server(provider_id: String, server: String, restore: bool) -> Result<Value, String> {
-    dashboard_json(&["dashboard", if restore { "server-restore" } else { "server-remove" },
-                     "--id", &provider_id, "--server", &server])
+async fn manage_dashboard_server(
+    provider_id: String,
+    server: String,
+    restore: bool,
+) -> Result<Value, String> {
+    run_blocking(move || {
+        dashboard_json(&[
+            "dashboard",
+            if restore {
+                "server-restore"
+            } else {
+                "server-remove"
+            },
+            "--id",
+            &provider_id,
+            "--server",
+            &server,
+        ])
+    })
+    .await
+}
+
+fn save_server_preference_sync(provider_id: &str, server: &str) -> Result<Value, String> {
+    dashboard_json(&[
+        "dashboard",
+        "server-preference",
+        "--id",
+        provider_id,
+        "--server",
+        server,
+    ])
 }
 
 #[tauri::command]
-fn save_server_preference(provider_id: String, server: String) -> Result<Value, String> {
-    dashboard_json(&["dashboard", "server-preference", "--id", &provider_id, "--server", &server])
+async fn save_server_preference(provider_id: String, server: String) -> Result<Value, String> {
+    run_blocking(move || save_server_preference_sync(&provider_id, &server)).await
 }
 
-#[tauri::command(async)]
-fn switch_dashboard_server(app: AppHandle, provider_id: String, server: String) -> Result<String, String> {
-    // Persist/validate against current inventory before passing an exact ID to
-    // the existing rotation path, which handles cooldowns, probes and rollback.
-    let root = controller::router_root();
-    if controller::live_status_fast(&root)?.get("up").and_then(Value::as_bool) != Some(true) {
-        return Err("Connect before switching a server".into());
+#[tauri::command]
+async fn get_exit_map() -> Result<Value, String> {
+    run_blocking(|| dashboard_json(&["dashboard", "exit-map"])).await
+}
+
+#[tauri::command]
+async fn resolve_exit_countries() -> Result<Value, String> {
+    run_blocking(|| dashboard_json(&["dashboard", "geo-lookup"])).await
+}
+
+#[tauri::command]
+async fn import_wireguard_profiles(
+    provider_id: String,
+    paths: Vec<String>,
+) -> Result<Value, String> {
+    if paths.is_empty() {
+        return Err("Choose at least one .conf file or folder".into());
     }
-    save_server_preference(provider_id.clone(), server.clone())?;
-    let args = if server.is_empty() {
-        vec!["rotate", provider_id.as_str()]
-    } else {
-        vec!["rotate", provider_id.as_str(), "--to", server.as_str()]
-    };
-    let result = controller::run_controller(&root, &args);
-    refresh_live_status(&app, true);
-    result
+    run_blocking(move || {
+        let mut args: Vec<String> = vec![
+            "dashboard".into(),
+            "import-profiles".into(),
+            "--id".into(),
+            provider_id,
+            "--paths".into(),
+        ];
+        args.extend(paths);
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let output = controller::run_controller(&controller::router_root(), &refs)?;
+        serde_json::from_str(&output)
+            .map_err(|error| format!("invalid dashboard response: {error}"))
+    })
+    .await
+}
+
+/// Fast live-engine check: reuse the poller's fresh reading when available so
+/// country/server selection does not pay for an extra `status --json --fast` CLI spawn.
+fn engine_is_up<R: Runtime>(app: &AppHandle<R>, root: &std::path::Path) -> Result<bool, String> {
+    if let Some(live) = app.try_state::<LiveStatus>() {
+        let (_, payload, _, age) = live.snapshot();
+        if let (Some(status), Some(ms)) = (payload, age) {
+            if ms < (POLL_SECONDS as u128) * 1000 {
+                return Ok(status.get("up").and_then(Value::as_bool) == Some(true));
+            }
+        }
+    }
+    Ok(controller::live_status_fast(root)?
+        .get("up")
+        .and_then(Value::as_bool)
+        == Some(true))
+}
+
+/// Pin a provider to one country's exits, then rotate only when the engine is
+/// live and the current exit is outside the pin. Clearing the pin never
+/// disturbs a working connection.
+#[tauri::command]
+async fn set_provider_country(
+    app: AppHandle,
+    provider_id: String,
+    country: Option<String>,
+) -> Result<Value, String> {
+    run_blocking(move || {
+        let pin = country.unwrap_or_default();
+        let state = dashboard_json(&[
+            "dashboard",
+            "country-preference",
+            "--id",
+            &provider_id,
+            "--country",
+            &pin,
+        ])?;
+        let root = controller::router_root();
+        if !engine_is_up(&app, &root)? {
+            return Ok(state);
+        }
+        let row = state.get("providers").and_then(Value::as_array).and_then(|rows| {
+            rows.iter()
+                .find(|row| row.get("id").and_then(Value::as_str) == Some(provider_id.as_str()))
+        });
+        let Some(row) = row else {
+            return Ok(state);
+        };
+        let Some(pinned) = row.get("preferredCountry").and_then(Value::as_str) else {
+            return Ok(state);
+        };
+        let countries = row.get("serverCountries").and_then(Value::as_object);
+        if !countries.is_some_and(|map| map.values().any(|code| code.as_str() == Some(pinned))) {
+            return Ok(state);
+        }
+        let active = row.get("server").and_then(Value::as_str);
+        let active_country = active
+            .and_then(|server| countries.and_then(|map| map.get(server)).and_then(Value::as_str));
+        if active_country == Some(pinned) {
+            return Ok(state);
+        }
+        let result = controller::run_controller(&root, &["rotate", provider_id.as_str()]);
+        refresh_live_status(&app, false);
+        result?;
+        dashboard_json(&["dashboard", "state"])
+    })
+    .await
+}
+
+#[tauri::command]
+async fn switch_dashboard_server(
+    app: AppHandle,
+    provider_id: String,
+    server: String,
+) -> Result<String, String> {
+    run_blocking(move || {
+        // Persist/validate against current inventory before passing an exact ID to
+        // the existing rotation path, which handles cooldowns, probes and rollback.
+        let root = controller::router_root();
+        if !engine_is_up(&app, &root)? {
+            return Err("Connect before switching a server".into());
+        }
+        save_server_preference_sync(&provider_id, &server)?;
+        let args = if server.is_empty() {
+            vec!["rotate", provider_id.as_str()]
+        } else {
+            vec!["rotate", provider_id.as_str(), "--to", server.as_str()]
+        };
+        let result = controller::run_controller(&root, &args);
+        refresh_live_status(&app, true);
+        result
+    })
+    .await
 }
 
 #[tauri::command]
@@ -953,8 +1392,12 @@ fn main() {
                 .set_activation_policy(tauri::ActivationPolicy::Accessory)?;
 
             // Claim before building our status item, so the Python tray can
-            // hide itself as soon as this app can serve the menu bar.
-            claim_tray_ownership(&owner_root, &setup_owner)?;
+            // hide itself as soon as this app can serve the menu bar. On a
+            // fresh install before `install.ps1` creates `%LOCALAPPDATA%\proxy-router`,
+            // log and keep opening the window instead of crashing on launch.
+            if let Err(error) = claim_tray_ownership(&owner_root, &setup_owner) {
+                eprintln!("tray owner lease skipped: {error}");
+            }
             #[cfg(target_os = "macos")]
             start_network_identity_observer(owner_root.clone());
 
@@ -1029,13 +1472,16 @@ fn main() {
                         "open" => show_dashboard(app),
                         "quit" => app.exit(0),
                         "refresh" => {
-                            refresh_live_status(app, true);
+                            let handle = app.clone();
+                            std::thread::spawn(move || {
+                                refresh_live_status(&handle, true);
+                            });
                         }
                         _ if id.starts_with("preset:") => {
                             let handle = app.clone();
                             let name = id["preset:".len()..].to_string();
                             std::thread::spawn(move || {
-                                if let Err(error) = apply_preset(handle.clone(), name) {
+                                if let Err(error) = apply_preset_sync(&handle, name) {
                                     eprintln!("tray preset failed: {error}");
                                 }
                             });
@@ -1044,7 +1490,7 @@ fn main() {
                             let handle = app.clone();
                             let mode = id["routing:".len()..].to_string();
                             std::thread::spawn(move || {
-                                if let Err(error) = set_routing_mode(mode) {
+                                if let Err(error) = set_routing_mode_sync(mode) {
                                     eprintln!("tray routing mode failed: {error}");
                                 }
                                 refresh_live_status(&handle, true);
@@ -1055,7 +1501,7 @@ fn main() {
                             let handle = app.clone();
                             let action = action.to_string();
                             std::thread::spawn(move || {
-                                if let Err(error) = run_router_action(handle.clone(), action) {
+                                if let Err(error) = run_router_action_sync(&handle, action) {
                                     eprintln!("tray action failed: {error}");
                                 }
                             });
@@ -1113,6 +1559,10 @@ fn main() {
             manage_dashboard_server,
             save_server_preference,
             switch_dashboard_server,
+            get_exit_map,
+            resolve_exit_countries,
+            import_wireguard_profiles,
+            set_provider_country,
             set_tray_status,
             preview_navigation_done,
             preview_rendered
@@ -1426,6 +1876,59 @@ mod tests {
         }
         // No listing at all must never authorize a name.
         assert!(!valid_ruleset_name("roblox", &serde_json::json!({})));
+    }
+
+    #[test]
+    fn local_rulesets_and_routing_match_engine_schema_without_spawning_python() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("proxy-router-local-cfg-{nonce}"));
+        std::fs::create_dir_all(root.join("rulesets")).unwrap();
+        let cfg = serde_json::json!({
+            "port": 2080,
+            "providers": { "cloudflare": { "directory": "providers/cloudflare" } },
+            "vpn": { "selective_provider": "cloudflare" },
+            "routing": {
+                "mode": "vpn-list",
+                "vpn_domains": ["opencode.ai"],
+                "direct_domains": [],
+                "default_provider": null,
+                "health_order": true
+            }
+        });
+        std::fs::write(root.join("router.json"), cfg.to_string()).unwrap();
+        std::fs::write(
+            root.join("rulesets").join("roblox.json"),
+            serde_json::json!({
+                "provider": "cloudflare",
+                "description": "Roblox destinations",
+                "ip_cidr": ["128.116.0.0/17", "209.206.40.0/21"]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let rulesets = read_local_rulesets(&root, &cfg);
+        assert_eq!(
+            rulesets,
+            serde_json::json!([{
+                "name": "roblox",
+                "provider": "cloudflare",
+                "description": "Roblox destinations",
+                "usable": true,
+                "cidr_count": 2
+            }])
+        );
+        let routing = read_local_routing(&root).unwrap();
+        assert_eq!(routing["mode"], "vpn-list");
+        assert_eq!(routing["vpn_domains"], serde_json::json!(["opencode.ai"]));
+        assert_eq!(routing["health_order"], true);
+        assert_eq!(read_local_port(&root).unwrap(), 2080);
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
