@@ -3414,7 +3414,8 @@ def _any_our_engine_running() -> bool:
         expected = _expected_engine_argv()
         if not expected:
             return False
-        pids = engine.win_find_pids_by_exe(Path(expected[0]).name)
+        exe_name = str(expected[0]).replace("\\", "/").rsplit("/", 1)[-1]
+        pids = engine.win_find_pids_by_exe(exe_name)
         if pids is not None:
             return any((c := engine.win_process_command_line(p)) and _command_is_our_engine(c) for p in pids)
         try:
