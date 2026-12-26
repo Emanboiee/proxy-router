@@ -14,6 +14,7 @@ import datetime
 import json
 import re
 import time
+from email.utils import parsedate_to_datetime
 
 
 _DNS_ERROR_RE = re.compile(
@@ -104,6 +105,128 @@ def _int_or_none(value) -> int | None:
         return int(value)
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def parse_deadline(value: object) -> int | None:
+    """Epoch seconds for an upstream reset, or None when it is unusable."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value) if value > 0 else None
+    text = str(value).strip()
+    if text.isdigit():
+        return int(text) or None
+    candidate = text[:-1] + "+00:00" if text[-1:] in ("Z", "z") else text
+    try:
+        moment = datetime.datetime.fromisoformat(candidate)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.timezone.utc)
+    try:
+        return int(moment.timestamp())
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+MAX_QUOTA_DEADLINE_SECONDS = 7 * 86400
+DEADLINE_SOURCE_UPSTREAM = "upstream-deadline"
+DEADLINE_SOURCE_POLICY = "policy-seconds"
+
+
+def validated_deadline(deadline, *, now: int) -> tuple[int | None, str]:
+    """Return a bounded upstream reset epoch and its evidence source.
+
+    Unusable values cannot extend a selector cooldown; the caller keeps its
+    configured policy window instead.
+    """
+    epoch = parse_deadline(deadline)
+    if epoch is None or not int(now) - 60 <= epoch <= int(now) + MAX_QUOTA_DEADLINE_SECONDS:
+        return None, DEADLINE_SOURCE_POLICY
+    return epoch, DEADLINE_SOURCE_UPSTREAM
+
+
+def parse_retry_after(value, *, now: float) -> int | None:
+    """Read a Retry-After header (RFC 9110 delay-seconds or HTTP-date).
+
+    Unlike ``parse_deadline``, bare digits are a delay measured from ``now``,
+    never an epoch. Returns whole epoch seconds when the reset is in the
+    future and within ``MAX_QUOTA_DEADLINE_SECONDS``, else None so callers
+    keep the configured policy duration.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        if text.isascii() and text.isdecimal():
+            epoch = now + int(text)
+        else:
+            date = parsedate_to_datetime(text)
+            if date.tzinfo is None:
+                return None
+            epoch = date.timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+    resolved, _source = validated_deadline(epoch, now=int(now))
+    return resolved
+
+
+def extended_seconds(seconds: int, deadline, *, now: float) -> int:
+    """Policy duration, extended (never shortened) by a valid upstream reset.
+
+    ``deadline`` is epoch seconds; non-positive delays are ignored so a
+    header cannot shorten policy.
+    """
+    resolved, _source = validated_deadline(deadline, now=int(now))
+    return max(int(seconds), resolved - int(now)) if resolved is not None else int(seconds)
+
+
+def response_retry_after(response) -> str | None:
+    """The Retry-After response header, or None when absent/unreadable."""
+    getter = getattr(getattr(response, "headers", None), "get", None)
+    if not callable(getter):
+        return None
+    value = getter("Retry-After")
+    return str(value) if value else None
+
+
+# Unit separator: curl's write-out tail is ``<status> <time>`` SEP ``<header>``.
+CURL_HEADER_SEP = "\x1f"
+
+
+def curl_header_value(header: str | None) -> str | None:
+    """One curl write-out header field, or None when curl could not say.
+
+    ``%header{...}`` only expands from curl 8.3.0; older builds echo the
+    placeholder text literally, which must never become a reset deadline.
+    """
+    value = (header or "").strip()
+    if not value or value.startswith("%"):
+        return None
+    return value
+
+
+def parse_curl_output(out: str) -> tuple[str, int, float | None, str | None]:
+    """Split curl stdout into ``(body, status, latency_ms, retry_after)``."""
+    status, latency_ms, retry_after = 0, None, None
+    body = out
+    if "\n" in out:
+        body, tail = out.rsplit("\n", 1)
+        meta, _, header = tail.partition(CURL_HEADER_SEP)
+        retry_after = curl_header_value(header)
+        parts = meta.split()
+        if parts and parts[0].isdigit():
+            status = int(parts[0])
+            if len(parts) > 1:
+                try:
+                    latency_ms = round(float(parts[1]) * 1000.0, 2)
+                except ValueError:
+                    latency_ms = None
+        else:
+            body = out
+    return body, status, latency_ms, retry_after
 
 
 def egress_rank(record: dict, *, now: int, ok_window: int, slow_latency_ms: float,

@@ -153,6 +153,7 @@ test('profiles own routing, fallback, and subdomain preference', async ({ page }
   await selectWeb(page.getByLabel('Routing mode'), 'selective');
   await selectWeb(page.locator('#profile-form select[name="fallback"]'), 'retry');
   await page.getByLabel('Domains one per line').fill('media.example');
+  await expect(page.getByText(/Auto-detected cross-origin dependencies stay as exact hosts/)).toBeVisible();
   await expect(page.getByText('Suggested assets', { exact: true })).toHaveCount(0);
   await page.getByLabel(/Auto-detect subdomains/).check();
   await page.locator('#profile-form').getByRole('button', { name: 'Create profile', exact: true }).click();

@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import domain_autodetect
+
 
 def network_generation(pid_file: Path, config_file: Path) -> dict:
     """Bind a probe to the local engine/config artifacts, without reading secrets."""
@@ -67,7 +69,7 @@ def build_status_snapshot(namespace: dict, *, fast: bool = False) -> dict:
             data["pid"] = int(router.PID_FILE.read_text().strip())
     except (ValueError, OSError):
         pass
-    data["providers"] = {name: router._provider_status(name) for name in router._providers}
+    data["providers"] = {name: router._provider_status(name, fast=fast) for name in router._providers}
     data["degraded_lanes"] = router._degraded_lanes()
     data["error_policy"] = {name: router.error_policy_for(name) for name in router._providers}
     data["routes"] = [{
@@ -132,9 +134,12 @@ def build_status_snapshot(namespace: dict, *, fast: bool = False) -> dict:
     return data
 
 
-def build_provider_status(namespace: dict, name: str) -> dict:
+def build_provider_status(namespace: dict, name: str, *, fast: bool = False) -> dict:
     """Machine-readable view of one provider: profiles, active, cooldowns,
-    last rotation, and persisted egress records."""
+    last rotation, and persisted egress records.
+
+    ``fast`` forwards to ``persisted_active`` so a status poll skips the
+    generated-config comparison (and its per-profile DNS lookups)."""
     router = SimpleNamespace(**namespace)
     proxy_backed = router.is_proxy_provider(name)
     profiles = [] if proxy_backed else [p.stem for p in router.provider_files(name)]
@@ -145,7 +150,7 @@ def build_provider_status(namespace: dict, name: str) -> dict:
     if proxy_backed:
         active_stem = router._PROXY_PROFILE_STEM
     else:
-        active_profile = router.persisted_active(name)
+        active_profile = router.persisted_active(name, fast=fast)
         active_stem = active_profile.stem if active_profile is not None else None
     entry = {"profiles": profiles, "active": active_stem}
     if proxy_backed:
@@ -201,43 +206,114 @@ def legacy_launch_agents(namespace: dict) -> list[str]:
     return [path.name for path in sorted(agents_dir.glob("com.hermes.proxy-router*.plist"))]
 
 
+_DIRECT_REASONS = {
+    "direct-domain": "listed in routing direct domains",
+    "bypass": "private or bypass domain",
+    "no-rule": "no route matched and no safe-list default available",
+}
+
+
+def _rule_kind(host: str, route: dict, domain: str, *, configured: dict,
+               learned: dict, explicit_roots: dict) -> str:
+    """Name how a matched domain entered the route, without over-claiming."""
+    route_id = route.get("id")
+    if domain in learned.get(route_id, ()):
+        return "learned"
+    if domain in explicit_roots.get(route_id, ()):
+        return "explicit cross-origin root"
+    if domain in configured.get(route_id, ()):
+        return "configured" if host == domain else "configured suffix"
+    return "unknown"
+
+
+def _source_settings(router) -> dict:
+    autodetect = getattr(router, "_autodetect", None)
+    sources = autodetect.get("sources") if isinstance(autodetect, dict) else None
+    return sources if isinstance(sources, dict) else {}
+
+
+def _stale_learned_notes(router, host: str) -> list[str]:
+    """Label learned state that matches ``host`` but is no longer applied."""
+    notes = []
+    settings_by_source = _source_settings(router)
+    now = int(time.time())
+    for source, settings in settings_by_source.items():
+        if not isinstance(settings, dict):
+            continue
+        state = router._read_autodetect_state(source)
+        raw_domains = state.get("domains")
+        if not isinstance(raw_domains, dict):
+            continue
+        roots = tuple(
+            root for root in (
+                *(settings.get("roots") or []),
+                *(settings.get("extra_roots") or []),
+            ) if isinstance(root, str)
+        )
+        for raw_host, entry in raw_domains.items():
+            if not router._response_host_matches(host, raw_host):
+                continue
+            reasons = []
+            try:
+                expired = int(entry.get("expires_at", 0)) <= now
+            except (AttributeError, TypeError, ValueError):
+                expired = True
+            if expired:
+                reasons.append("expired")
+            if roots and not any(domain_autodetect.host_matches_root(raw_host, root)
+                                 for root in roots):
+                reasons.append("root no longer trusted")
+            if state.get("route_id") != settings.get("route_id"):
+                reasons.append("route changed")
+            if reasons:
+                notes.append(f"stale learned state '{raw_host}' ({', '.join(reasons)}; not applied)")
+    return notes
+
+
 def explain_host(namespace: dict, host: str) -> int:
     """#183: the matched rule, serving provider, effective leaf, and any
-    direct-fallback caveat for ``host``. Mirrors the attribution logic in
-    model_relay.route_provider via the router namespace, like the observer
-    does."""
-    import sys
-    from types import SimpleNamespace
+    direct-fallback caveat for ``host``. Attribution comes from
+    model_relay.route_decision, the same function real traffic uses, so the
+    diagnostic cannot disagree with the proxy about the winning route."""
+    from model_relay import route_decision
     router = SimpleNamespace(**namespace)
-    from model_relay import route_provider
     host = str(host or "").strip().lower().rstrip(".")
     if not host:
         print("usage: routes explain <hostname>", file=sys.stderr)
         return 1
-    matched = None
-    learned = False
-    configured = {d for route in router._routes for d in route.get("domains", [])}
-    for route in router._routes_with_autodetected_domains(router._routes):
-        for domain in route.get("domains", []):
-            if router._response_host_matches(host, domain):
-                matched = (route, domain)
-                learned = domain not in configured
-                break
-        if matched:
-            break
-    provider = route_provider(namespace, host)
+    decision = route_decision(namespace, host)
+    provider = decision["provider"]
     if provider is None:
-        print(f"{host}: direct (bypass or safe-list direct; no route matched)")
-        return 0
-    leaf = router._effective_route_provider(provider)
-    if matched:
-        route, domain = matched
-        rule = (f"matched {'learned' if learned else 'configured'} rule '{domain}'"
-                f" in route '{route.get('id')}'")
+        reason = _DIRECT_REASONS.get(decision["reason"], "no route matched")
+        print(f"{host}: direct ({reason}; no route matched)")
     else:
-        rule = "matched the routing default (no explicit rule)"
-    suffix = " (fallback applied)" if leaf != provider else ""
-    print(f"{host}: provider '{provider}'; {rule}; leaf {leaf}{suffix}")
-    if leaf == "direct":
-        print("  note: direct fallback may not reach a locally blocked destination")
+        leaf = router._effective_route_provider(provider)
+        if decision["route"] is not None:
+            configured: dict[str, set] = {}
+            for route in router._routes:
+                configured.setdefault(route.get("id"), set()).update(route.get("domains") or [])
+            learned = {route_id: set(domains) for route_id, domains in
+                       (router._autodetected_domains_by_route() or {}).items()}
+            explicit_roots: dict[str, set] = {}
+            for settings in _source_settings(router).values():
+                if isinstance(settings, dict):
+                    explicit_roots.setdefault(settings.get("route_id"), set()).update(
+                        settings.get("extra_roots") or [])
+            route, domain = decision["route"], decision["domain"]
+            kind = _rule_kind(host, route, domain, configured=configured,
+                              learned=learned, explicit_roots=explicit_roots)
+            rule = f"matched {kind} rule '{domain}' in route '{route.get('id')}'"
+        else:
+            rule = "matched the routing default (no explicit rule)"
+        suffix = " (fallback applied)" if leaf != provider else ""
+        print(f"{host}: provider '{provider}'; {rule}; leaf {leaf}{suffix}")
+        if leaf == "direct":
+            print("  note: direct fallback may not reach a locally blocked destination")
+    for overlap in decision["overlaps"]:
+        route, domain = overlap["route"], overlap["domain"]
+        state = "available" if overlap["available"] else "unavailable"
+        print(f"  shadowed: rule '{domain}' in route '{route.get('id')}'"
+              f" (provider '{overlap['provider']}', {state})")
+    for note in _stale_learned_notes(router, host):
+        print(f"  {note}")
     return 0

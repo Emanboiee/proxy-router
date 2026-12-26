@@ -327,6 +327,34 @@ class ConfigValidationTests(unittest.TestCase):
         }))
         self.assertEqual(router.load_config(), 1)
 
+    def test_load_config_rejects_invalid_provider_upstream_keys(self):
+        # provider_key_error must run at load, or a bad activate/upstream_required
+        # is silently ignored until the provider CLI tries to use it.
+        for entry in (
+            {"directory": "providers/proton", "activate": "warp-cli connect"},
+            {"directory": "providers/proton", "deactivate": []},
+            {"directory": "providers/proton", "upstream_required": "yes"},
+            {"directory": "providers/proton", "activate_timeout_seconds": -1},
+        ):
+            with self.subTest(entry=entry):
+                router.CONFIG_FILE.write_text(json.dumps({
+                    "port": 2080, "providers": {"proton": entry}, "routes": [],
+                }))
+                self.assertEqual(router.load_config(), 1)
+
+    def test_load_config_accepts_valid_provider_upstream_keys(self):
+        router.CONFIG_FILE.write_text(json.dumps({
+            "port": 2080,
+            "providers": {"proton": {
+                "directory": "providers/proton",
+                "activate": ["warp-cli", "connect"],
+                "upstream_required": True,
+                "activate_cooldown_seconds": 60,
+            }},
+            "routes": [],
+        }))
+        self.assertEqual(router.load_config(), 0)
+
 
 class RotationTests(unittest.TestCase):
     def setUp(self):
@@ -389,6 +417,11 @@ class VpnModeTests(unittest.TestCase):
         router._routes = [{"id": "example-com", "domains": ["example.com"], "provider": "proton"}]
         router._port = 2080
         router._vpn = {"address": ["172.19.0.1/30"], "mtu": 1500, "stack": "system"}
+        # Omitted vpn.capture defaults to route capture, which resolves the
+        # routed domains at build time; keep these unit tests off the network.
+        dns = mock.patch.object(router, "_bounded_getaddrinfo", return_value=["203.0.113.7"])
+        dns.start()
+        self.addCleanup(dns.stop)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -890,6 +923,11 @@ class VpnOnRollbackTests(unittest.TestCase):
         router._routes = [{"id": "example-com", "domains": ["example.com"], "provider": "proton"}]
         router._port = 2080
         router._vpn = {"address": ["172.19.0.1/30"], "mtu": 1500, "stack": "system"}
+        # Omitted vpn.capture defaults to route capture, which resolves the
+        # routed domains at build time; keep these unit tests off the network.
+        dns = mock.patch.object(router, "_bounded_getaddrinfo", return_value=["203.0.113.7"])
+        dns.start()
+        self.addCleanup(dns.stop)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -1485,6 +1523,21 @@ class ProbeEgressTests(unittest.TestCase):
         # reputation block: block_reason stays None so probe_profile applies
         # the 429 error-policy exhaust path instead of mark_blocked
         self.assertIsNone(result["block_reason"])
+
+    def test_probe_carries_retry_after_header_verbatim(self):
+        fake = self._FakeResponse(b'{"error": {"type": "usage_limit_reached"}}', status=429)
+        fake.headers = {"Retry-After": "31036"}
+        result = router.probe_egress(port=2080, url="https://opencode.ai/zen/v1/models",
+                                     opener=lambda req, timeout: fake)
+        self.assertEqual(result["status"], 429)
+        self.assertEqual(result["error"], "rate-limit-429")
+        self.assertEqual(result["retry_after"], "31036")
+
+    def test_probe_without_retry_after_reports_none(self):
+        fake = self._FakeResponse(b"ok")
+        result = router.probe_egress(port=2080, url="https://example.com",
+                                     opener=lambda req, timeout: fake)
+        self.assertIsNone(result["retry_after"])
 
     def test_probe_network_error_redacts_urls(self):
         def failing_opener(req, timeout):
@@ -2195,6 +2248,26 @@ class ProbeCurlTransportTests(unittest.TestCase):
         self.assertEqual(result["error"], "rate-limit-429")
         self.assertIsNone(result["block_reason"])
 
+    def test_curl_captures_retry_after_from_the_write_out_tail(self):
+        sep = router.egress.CURL_HEADER_SEP
+        stdout = f'{{"error":{{"type":"usage_limit_reached"}}}}\n429 0.987654{sep}31036'.encode()
+        with mock.patch.object(router.shutil, "which", return_value="/usr/bin/curl"), \
+                mock.patch.object(router.subprocess, "run",
+                                  return_value=self._run(stdout=stdout)):
+            result = router.probe_egress(port=2080, url="https://opencode.ai/zen/v1/models")
+        self.assertEqual(result["status"], 429)
+        self.assertEqual(result["retry_after"], "31036")
+
+    def test_old_curl_placeholder_is_never_read_as_a_deadline(self):
+        # curl only expands %header{...} from 8.3.0; older builds echo it.
+        sep = router.egress.CURL_HEADER_SEP
+        stdout = f'429 body\n429 0.500000{sep}%header{{retry-after}}'.encode()
+        with mock.patch.object(router.shutil, "which", return_value="/usr/bin/curl"), \
+                mock.patch.object(router.subprocess, "run",
+                                  return_value=self._run(stdout=stdout)):
+            result = router.probe_egress(port=2080, url="https://example.com/x")
+        self.assertIsNone(result["retry_after"])
+
     def test_urllib_path_used_when_curl_absent(self):
         def fail(request, timeout):
             raise urllib.error.URLError("boom")
@@ -2278,6 +2351,31 @@ class EgressLiveCheckTests(unittest.TestCase):
         self.assertTrue(record["exhausted"])
         self.assertTrue(router.is_cooled_down("proton", self.profile))
         self.assertFalse(router.egress_is_blocked("proton", self.profile))
+
+    def test_429_with_retry_after_extends_the_exhaust_marker(self):
+        reset_delta = 31036
+        now = int(time.time())
+        probe = {**self._probe(status=429, error="rate-limit-429"),
+                 "retry_after": str(reset_delta)}
+        with mock.patch.object(router, "_error_policy",
+                               {"429": {"action": "exhaust", "seconds": 900}}), \
+                mock.patch.object(router, "probe_egress", return_value=probe):
+            status, _record = router.check_egress_live("proton", self.profile)
+        self.assertEqual(status, "degraded")
+        self.assertTrue(router.egress_is_exhausted("proton", self.profile,
+                                                   now=now + reset_delta - 60))
+        self.assertFalse(router.egress_is_exhausted("proton", self.profile,
+                                                    now=now + reset_delta + 60))
+
+    def test_429_without_retry_after_keeps_the_policy_marker(self):
+        now = int(time.time())
+        with mock.patch.object(router, "_error_policy",
+                               {"429": {"action": "exhaust", "seconds": 900}}), \
+                mock.patch.object(router, "probe_egress", return_value=self._probe(
+                    status=429, error="rate-limit-429")):
+            router.check_egress_live("proton", self.profile)
+        self.assertTrue(router.egress_is_exhausted("proton", self.profile, now=now + 890))
+        self.assertFalse(router.egress_is_exhausted("proton", self.profile, now=now + 910))
 
     def test_transport_failure_with_direct_dns_failure_is_degraded(self):
         # A connection-level failure whose DNS probe also fails means the
@@ -3220,6 +3318,33 @@ class ErrorPolicyTests(unittest.TestCase):
         # status --json echoes the effective policy per provider
         self.assertEqual(data["error_policy"]["proton"]["429"], {"action": "exhaust", "seconds": 900})
 
+    def test_rotate_deadline_extends_the_429_marker_beyond_policy(self):
+        router._error_policy = {"429": {"action": "exhaust", "seconds": 900}}
+        router.set_active("proton", self.profile)
+        reset = int(time.time()) + 31036
+        self.assertEqual(router.rotate("proton", reason="429", deadline=reset, probe=False), 0)
+        record = router.read_egress("proton", self.profile)
+        self.assertTrue(record["exhausted"])
+        self.assertTrue(router.egress_is_exhausted("proton", self.profile, now=reset - 60))
+        self.assertFalse(router.egress_is_exhausted("proton", self.profile, now=reset + 60))
+        self.assertGreaterEqual(self._cooldown_until(), reset - 1)
+
+    def test_rotate_without_a_deadline_keeps_the_policy_duration(self):
+        router._error_policy = {"429": {"action": "exhaust", "seconds": 900}}
+        router.set_active("proton", self.profile)
+        now = int(time.time())
+        self.assertEqual(router.rotate("proton", reason="429", probe=False), 0)
+        self.assertTrue(router.egress_is_exhausted("proton", self.profile, now=now + 890))
+        self.assertFalse(router.egress_is_exhausted("proton", self.profile, now=now + 910))
+
+    def test_rotate_deadline_never_shortens_the_policy_duration(self):
+        router._error_policy = {"429": {"action": "exhaust", "seconds": 900}}
+        router.set_active("proton", self.profile)
+        now = int(time.time())
+        self.assertEqual(router.rotate("proton", reason="429", probe=False,
+                                       deadline=now + 30), 0)
+        self.assertTrue(router.egress_is_exhausted("proton", self.profile, now=now + 890))
+
     def test_block_action_marks_blocked(self):
         router.set_active("proton", self.profile)
         router._apply_upstream_failure("proton", self.profile, "1010", 60)
@@ -3306,6 +3431,11 @@ class RoutingModeTests(unittest.TestCase):
         router._vpn = {}
         router._routing = {}
         router.set_mode("proxy")  # never inherit tun from another test
+        # Omitted vpn.capture defaults to route capture, which resolves the
+        # routed domains at build time; keep these unit tests off the network.
+        dns = mock.patch.object(router, "_bounded_getaddrinfo", return_value=["203.0.113.7"])
+        dns.start()
+        self.addCleanup(dns.stop)
 
     def tearDown(self):
         router._routing = {}  # never leak a routing mode into later classes
@@ -3954,6 +4084,52 @@ class ConfigDriftCacheTests(unittest.TestCase):
             router.CONFIG_FILE.write_text('{"port": 2080}')
             router._config_drifted()
         self.assertEqual(calls["n"], 2)
+
+    def test_fingerprint_tracks_cooldown_markers(self):
+        # Cooldowns live under state/cooldowns/<provider>/*.until; a stale
+        # state/*.cooldown glob would miss them and keep the drift verdict
+        # cached after a rotation cooled a profile.
+        marker = router.ROOT / "state" / "cooldowns" / "proton" / "a.until"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("1\n")
+        first = router._config_inputs_fingerprint()
+        marker.write_text("9999999999\n")
+        second = router._config_inputs_fingerprint()
+        self.assertNotEqual(first, second)
+
+    def test_fingerprint_tracks_ruleset_files(self):
+        # Selective TUN reads rulesets/*.json, so an edited ruleset must
+        # invalidate the cached drift verdict.
+        ruleset = router.ROOT / "rulesets" / "roblox.json"
+        ruleset.parent.mkdir(parents=True)
+        ruleset.write_text("{}")
+        first = router._config_inputs_fingerprint()
+        ruleset.write_text('{"provider": "cloudflare"}')
+        second = router._config_inputs_fingerprint()
+        self.assertNotEqual(first, second)
+
+    def test_fingerprint_tracks_fallback_records(self):
+        # state/fallback is a directory now; statting the directory itself
+        # misses content edits to a provider's fallback record.
+        record = router.ROOT / "state" / "fallback" / "proton.json"
+        record.parent.mkdir(parents=True)
+        record.write_text("{}")
+        first = router._config_inputs_fingerprint()
+        record.write_text('{"provider": "cloudflare"}')
+        second = router._config_inputs_fingerprint()
+        self.assertNotEqual(first, second)
+
+    def test_successful_reload_clears_drift_cache(self):
+        # Every successful engine_reload() path snapshots last-good, and that
+        # snapshot is when the cached drift verdict stops being true.
+        router._DRIFT_CACHE["fingerprint"] = ("stale",)
+        router._DRIFT_CACHE["drifted"] = True
+        with mock.patch.object(router, "SING_BOX_CONFIG", router.ROOT / "sing-box.json"), \
+                mock.patch.object(router, "LAST_GOOD_FILE", router.ROOT / "last-good.json"):
+            (router.ROOT / "sing-box.json").write_text("{}")
+            router.write_last_good()
+        self.assertIsNone(router._DRIFT_CACHE["fingerprint"])
+        self.assertFalse(router._DRIFT_CACHE["drifted"])
 
 
 class EgressCheckParallelTests(unittest.TestCase):

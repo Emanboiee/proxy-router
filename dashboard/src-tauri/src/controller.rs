@@ -324,9 +324,12 @@ pub fn live_status(root: &Path) -> Result<Value, String> {
 
 /// Parse `router.py status --json --fast` (no elevation/launchd probes).
 ///
-/// Every poll uses this: the skipped probes spawn `sudo -n` and `launchctl`,
-/// they cannot change between polls, and neither the tray state nor the
-/// dashboard reads them - so they were pure latency on the poll path.
+/// Routine polls use this: the skipped probes spawn `sudo -n` and `launchctl`,
+/// they cannot change between healthy polls, and neither the tray state nor
+/// the dashboard reads them - so they were pure latency on the poll path.
+/// They *can* matter on a down reading (a helper-managed TUN engine is
+/// invisible without them), so callers re-verify transitions with
+/// [`needs_full_recheck`] and [`live_status`].
 pub fn live_status_fast(root: &Path) -> Result<Value, String> {
     land_status(root, &["status", "--json", "--fast"])
 }
@@ -543,6 +546,33 @@ pub fn state_for_result(result: &Result<Value, String>) -> &'static str {
     }
 }
 
+/// Whether a status payload reports a live, error-free engine.
+///
+/// This is the value the tray remembers between polls; a payload with a
+/// non-empty `error` is never "up" even when it also carries `up: true`.
+pub fn seen_up(status: &Value) -> bool {
+    let error = status
+        .get("error")
+        .and_then(Value::as_str)
+        .map(|text| !text.trim().is_empty())
+        .unwrap_or(false);
+    !error && status.get("up").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Whether a fast reading must be re-verified through the full status.
+///
+/// `--fast` skips the elevation/launchd probes, so it cannot see a
+/// helper-managed TUN engine (its PID lives in the root-owned helper state
+/// dir). Mirroring the Python tray, the expensive probe runs on a down/error
+/// reading only when the previous reading was up - plus once on the first
+/// reading when it is already down, so a helper-managed engine is not
+/// misreported at launch. Steady-state down polls stay on the fast path.
+///
+/// `last_seen_up` is `None` before the first reading.
+pub fn needs_full_recheck(status: &Value, last_seen_up: Option<bool>) -> bool {
+    !seen_up(status) && last_seen_up != Some(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,6 +708,31 @@ mod tests {
         assert_eq!(state_for_result(&result), "failed");
         let ok: Result<Value, String> = Ok(captured_status());
         assert_eq!(state_for_result(&ok), "connected");
+    }
+
+    #[test]
+    fn down_reading_after_up_is_rechecked_but_steady_down_is_not() {
+        let up = json!({"up": true});
+        let down = json!({"up": false, "mode": "proxy", "error": null});
+        let error = json!({"up": true, "error": "status parse failed"});
+
+        assert!(seen_up(&up));
+        assert!(!seen_up(&down));
+        assert!(!seen_up(&error));
+
+        // First reading is already down: verify once so a helper-managed TUN
+        // engine is visible at launch.
+        assert!(needs_full_recheck(&down, None));
+        // An up -> down transition verifies.
+        assert!(needs_full_recheck(&down, Some(true)));
+        // Steady-state down stays on the fast path.
+        assert!(!needs_full_recheck(&down, Some(false)));
+        // An error after up verifies; an error while already down does not.
+        assert!(needs_full_recheck(&error, Some(true)));
+        assert!(!needs_full_recheck(&error, Some(false)));
+        // An up reading never needs the expensive probe.
+        assert!(!needs_full_recheck(&up, None));
+        assert!(!needs_full_recheck(&up, Some(false)));
     }
 
     #[test]

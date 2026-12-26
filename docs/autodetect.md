@@ -52,3 +52,18 @@ roots such as `cloudfront.net` are not added automatically because they can serv
 unrelated sites. Set `auto_sources` to `false` to require explicit sources, and
 use `router.py status --json` to inspect generated sources, roots, and learned
 hosts.
+
+Subdomain coverage and learned cross-origin dependencies are different things:
+a route root covers every host below it, while a learned dependency is one exact
+host discovered from a page and kept only while it is under a trusted root and
+not expired. `router.py routes-explain <host>` reports the winning rule (with
+its kind), the serving provider, any applied fallback, overlapping rules that
+were shadowed, and learned state that is no longer applied.
+
+To check asset completeness, capture the browser network requests for a real
+workflow (API calls, media manifests, WebSockets) and classify them with
+`domain_autodetect.classify_requested_hosts(requests, roots, extra_roots=...,
+learned=...)`. The result separates covered hosts from uncovered ones and never
+turns a shared CDN seen on one page into a broad trusted suffix. A homepage or
+`robots.txt` fetch is not evidence for those dynamic requests. See
+`tests/fixtures/network/controlled_page.*` for the controlled fixture shape.

@@ -26,6 +26,7 @@ import uuid
 import geo
 import provider_lifecycle
 import worker_lock
+from state import harden_private_permissions
 from pathlib import Path
 from typing import Any
 
@@ -188,7 +189,7 @@ def _atomic_json(path: Path, value: dict[str, Any]) -> None:
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(temporary, 0o600)
+        harden_private_permissions(Path(temporary), 0o600)
         os.replace(temporary, path)
     finally:
         try:
@@ -315,7 +316,7 @@ def _publish_files(files: dict[Path, bytes]) -> None:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(temporary, 0o600)
+        harden_private_permissions(Path(temporary), 0o600)
         return temporary
     staged_paths: list[str] = []
     try:
@@ -1167,7 +1168,7 @@ def _save_provider(root: Path, value: Any, provider_id: str | None = None, sourc
         destination = _wireguard_destination(root, spec, identifier, source, raw, bool(provider_id))
         _validate_config(root, config)
         destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(destination.parent, 0o700)
+        harden_private_permissions(destination.parent, 0o700)
         if not destination.exists():
             pending_files[destination] = raw.encode()
         config["providers"][identifier] = spec

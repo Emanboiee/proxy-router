@@ -1,6 +1,8 @@
 """Semantic CI/config contract for issue #58."""
 from pathlib import Path
 
+import re
+
 import yaml
 
 
@@ -58,6 +60,33 @@ def test_all_workflows_pin_the_pytest_random_seeds():
             )
 
 
+def test_all_workflows_pin_action_shas():
+    """#289: mutable major tags in test.yml drift from release.yml's pinned SHAs."""
+    for path in (ROOT / ".github/workflows").glob("*.yml"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = re.search(r"uses: ([^\s]+)@([^\s#]+)", line)
+            if not match:
+                continue
+            ref = match.group(2)
+            assert len(ref) == 40 and re.fullmatch(r"[0-9a-f]{40}", ref), (
+                f"{path.name} uses an unpinned action ref: {line.strip()}"
+            )
+
+
+def test_workflows_cancel_superseded_pull_request_runs():
+    """Cancel stale PR runs on push without cancelling main branch runs."""
+    for name in ("test.yml", "dashboard.yml", "windows-smoke.yml"):
+        workflow = yaml.safe_load(
+            (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        )
+        concurrency = workflow.get("concurrency") or {}
+        assert concurrency.get("group") == "${{ github.workflow }}-${{ github.ref }}"
+        assert (
+            concurrency.get("cancel-in-progress")
+            == "${{ github.event_name == 'pull_request' }}"
+        )
+
+
 def test_dev_requirements_cover_test_runtime():
     requirements = (ROOT / "requirements-dev.txt").read_text(encoding="utf-8").lower()
     for package in ("pytest", "pytest-randomly", "pytest-socket", "pyyaml"):
@@ -113,3 +142,28 @@ def test_workflow_runs_complete_mac_only_pytest_matrix():
     assert "python -m pytest tests -q --randomly-seed=58" in runs
     assert "python -m pytest tests -q --randomly-seed=5800" in runs
     assert "unittest discover" not in text
+
+
+def test_node_gateway_tests_run_on_windows_too():
+    """codex_gateway.mjs is shipped to Windows by install.ps1.
+
+    The macOS pytest job is the only place that ran its node tests, so a
+    Windows-only regression (path handling, header casing, stream teardown)
+    could ship untested. The Windows smoke job must run the same file.
+    """
+    mac = (ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+    assert "node --test tests/codex_gateway.test.mjs" in mac
+
+    workflow = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "windows-smoke.yml").read_text(encoding="utf-8")
+    )
+    job = workflow["jobs"]["windows-installer-smoke"]
+    assert job["runs-on"] == "windows-latest"
+    runs = "\n".join(
+        step.get("run", "") for step in job["steps"] if isinstance(step, dict)
+    )
+    assert "node --test tests/codex_gateway.test.mjs" in runs
+    assert any(
+        isinstance(step, dict) and step.get("uses", "").startswith("actions/setup-node@")
+        for step in job["steps"]
+    ), "pin the Node version used by the Windows gateway tests"

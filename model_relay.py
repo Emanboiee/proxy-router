@@ -15,27 +15,64 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from types import SimpleNamespace
 
+import egress
+
 log = logging.getLogger("proxy-router.model-relay")
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
                "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length"}
 MAX_BODY = 32 * 1024 * 1024
+PREAMBLE_LIMIT = 64 * 1024
 
 
-def route_provider(namespace: dict, host: str) -> str | None:
-    """Return the enabled route provider responsible for ``host``."""
+def read_prefix(response, limit=PREAMBLE_LIMIT):
+    """Read at most ``limit`` bytes, stopping at the first non-whitespace byte.
+
+    Only newly read bytes are inspected, so an upstream that trickles
+    whitespace cannot make the whole buffered prefix be rescanned on every
+    read (#307). The limit caps how much is ever buffered.
+    """
+    buffer = bytearray()
+    while len(buffer) < limit:
+        chunk = response.read1(limit - len(buffer))
+        if not chunk:
+            break
+        buffer.extend(chunk)
+        if chunk.strip():
+            return bytes(buffer)
+    if len(buffer) >= limit and not bytes(buffer).strip():
+        raise http.client.HTTPException("oversized response preamble")
+    return bytes(buffer)
+
+
+def route_decision(namespace: dict, host: str) -> dict:
+    """Attribute ``host`` exactly as real traffic is routed.
+
+    Returns ``provider`` (the primary route provider or ``None``), the winning
+    ``route``/``domain`` when a rule matched, a machine-readable ``reason``, and
+    ``overlaps``: every later matching rule in the same effective order, with
+    ``available`` recording whether that route's provider could serve traffic.
+    Diagnostics call this instead of re-deriving attribution, so they cannot
+    disagree with the proxy.
+    """
     router = SimpleNamespace(**namespace)
+    host = str(host or "").strip().lower().rstrip(".")
     routing = router.routing_state()
+
+    def decision(provider, *, reason, route=None, domain=None, overlaps=()):
+        return {"provider": provider, "route": route, "domain": domain,
+                "reason": reason, "overlaps": list(overlaps)}
+
     if routing["mode"] == "safe-list" and any(
         router._response_host_matches(host, d) for d in routing["direct_domains"]
     ):
-        return None
+        return decision(None, reason="direct-domain")
     public_dns = router._vpn.get("public_dns")
     private = public_dns.get("private_domains", ["local", "ts.net"]) if public_dns else []
     if public_dns and "." not in host.rstrip("."):
-        return None
+        return decision(None, reason="bypass")
     bypass = list(private) + (router._TAILSCALE_DOMAINS if router._vpn.get("tailscale_bypass") else [])
     if any(router._response_host_matches(host, d) for d in bypass):
-        return None
+        return decision(None, reason="bypass")
     if router._vpn.get("tailscale_bypass"):
         try:
             address = ipaddress.ip_address(host)
@@ -43,7 +80,7 @@ def route_provider(namespace: dict, host: str) -> str | None:
             pass
         else:
             if any(address in ipaddress.ip_network(cidr) for cidr in router._TAILSCALE_CIDRS):
-                return None
+                return decision(None, reason="bypass")
     routes = router._routes_with_autodetected_domains(router._routes)
     selected = {n: p for n in router._providers if not router.is_proxy_provider(n)
                 and not router.active_fallback(n) and (p := router._usable_profile(n)) is not None}
@@ -55,30 +92,71 @@ def route_provider(namespace: dict, host: str) -> str | None:
 
     if routing.get("health_order") and selected:
         routes = router._routes_by_health_order(routes, selected)
+    matches: list[dict] = []
     for route in routes:
         provider = route.get("provider")
-        if not isinstance(provider, str) or not available(provider):
+        if not isinstance(provider, str):
             continue
         domains = route.get("domains", [])
         if routing["mode"] == "vpn-list":
             domains = router._vpn_list_intersection(domains, router._effective_vpn_domains(routing))
         for domain in domains:
             if router._response_host_matches(host, domain):
-                return provider
+                matches.append({"route": route, "domain": domain, "provider": provider,
+                                "available": available(provider)})
+                break
+    for index, match in enumerate(matches):
+        if match["available"]:
+            return decision(match["provider"], reason="matched",
+                            route=match["route"], domain=match["domain"],
+                            overlaps=matches[index + 1:])
     default = routing["default_provider"]
-    return default if routing["mode"] == "safe-list" and available(default) else None
+    if routing["mode"] == "safe-list" and available(default):
+        return decision(default, reason="default", overlaps=matches)
+    return decision(None, reason="no-rule", overlaps=matches)
+
+
+def route_provider(namespace: dict, host: str) -> str | None:
+    """Return the enabled route provider responsible for ``host``."""
+    return route_decision(namespace, host)["provider"]
 
 
 class RouterRecovery:
     """Serialize response attribution and exit changes with the engine controller."""
+
     def __init__(self, router, host):
         self.router, self.host = router, host
         self.lock = threading.RLock()
+        self.model_exit_cooldowns = {}
+
+    def _model_controller(self):
+        import model_selector
+        r = self.router
+        options = model_selector.settings(getattr(r, "_vpn", {}), getattr(r, "_providers", {}),
+                                          getattr(r, "_port", 2080))
+        if not options or not model_selector.matches(options, self.host):
+            return None
+        try:
+            credential = model_selector.secret(r.ROOT / "state" / "model-selector.secret")
+        except (OSError, ValueError) as exc:
+            raise OSError("invalid model selector credential") from exc
+        return model_selector.Controller(options, credential)
 
     def _snapshot(self):
         r = self.router
-        if r.load_config() != 0 or r.MANUAL_OFF_FILE.exists():
+        if (r.load_config() != 0 or r.MANUAL_OFF_FILE.exists()
+                or r.network_off_marker().exists()):
             return None
+        controller = self._model_controller()
+        if controller:
+            try:
+                provider = controller.current()["now"]
+            except (OSError, ValueError):
+                return None  # Control failure must never fall back to global rotation.
+            if r.is_proxy_provider(provider):
+                return controller.options["providers"][0], provider, r._PROXY_PROFILE_STEM
+            profile = r.persisted_active(provider)
+            return (controller.options["providers"][0], provider, profile.stem) if profile else None
         primary = r.response_provider_for_host(self.host)
         if not primary:
             return None
@@ -114,7 +192,51 @@ class RouterRecovery:
                 return self._snapshot() not in (None, current)
             return self.router._with_lock(apply, timeout=min(45, timeout)) is True
 
-    def recover(self, expected):
+    def recover(self, expected, deadline=None):
+        """Charge a 429 to the exit that served it and move the lane.
+
+        ``deadline`` is the upstream reset instant from ``Retry-After`` (epoch
+        seconds), when observed: it extends the exit's cooldown beyond the
+        policy duration, never shortens it, and an absent value keeps policy.
+        """
+        with self.lock:
+            controller = self._model_controller()
+            if controller:
+                try:
+                    return self._recover_selector(controller, expected, deadline=deadline)
+                except (OSError, ValueError):
+                    log.warning("model selector control unavailable; shared engine unchanged")
+                    return False
+            return self._recover_global(expected, deadline=deadline)
+
+    def _recover_selector(self, controller, expected, *, deadline=None):
+        with self.lock:
+            if (not self.router._automatic_proxy_mode() or not expected
+                    or self._snapshot() is None):
+                return False
+            current = controller.current()
+            if current["now"] != expected[1]:
+                return True
+            now = time.monotonic()
+            epoch = int(time.time())
+            if deadline is None:
+                deadline = getattr(self, "deadline", None)
+            resolved, _source = egress.validated_deadline(deadline, now=epoch)
+            hold = controller.options["cooldown_seconds"]
+            if resolved is not None:
+                hold = max(hold, resolved - epoch)
+            self.model_exit_cooldowns[current["now"]] = now + hold
+            for candidate in controller.options["providers"]:
+                if (candidate in current["all"] and candidate != current["now"]
+                        and self.model_exit_cooldowns.get(candidate, 0) <= now):
+                    # Selector control is a local API call, not a tunnel reload:
+                    # it does not drain the shared upstream gate.
+                    controller.select(candidate)
+                    log.info("model-only selector changed exit; shared engine unchanged")
+                    return True
+            return False
+
+    def _recover_global(self, expected, *, deadline=None):
         with self.lock:
             def apply():
                 current = self._snapshot()
@@ -136,10 +258,11 @@ class RouterRecovery:
                 if effective == "direct":
                     return False
                 if r.is_proxy_provider(effective):
-                    r._apply_upstream_failure(effective, r.proxy_profile_key(effective), "429", 60)
+                    r._apply_upstream_failure(effective, r.proxy_profile_key(effective), "429", 60,
+                                              deadline=deadline)
                     rotated = False
                 else:
-                    rotated = r.rotate(effective, reason="429") == 0
+                    rotated = r.rotate(effective, reason="429", deadline=deadline) == 0
                 if not rotated:
                     # Follow the live leaf, including nested provider fallbacks.
                     switched = False
@@ -208,8 +331,12 @@ class UpstreamHeaderTimeout(TimeoutError):
 class ModelRelay(ThreadingHTTPServer):
     daemon_threads = True
 
+    TRANSPORT_BACKOFF_BASE = 0.25
+    TRANSPORT_BACKOFF_LIMIT = 4.0
+
     def __init__(self, address, upstream, proxy_port, recovery, *, max_retries=32,
-                 timeout=180, header_timeout=25, retry_window=180, free_models=()):
+                 timeout=180, header_timeout=25, retry_window=180, transport_retries=3,
+                 free_models=()):
         parsed = urlsplit(upstream)
         if (parsed.scheme != "https" or not parsed.hostname or parsed.username
                 or parsed.password or parsed.query or parsed.fragment):
@@ -218,14 +345,22 @@ class ModelRelay(ThreadingHTTPServer):
             raise ValueError("model relay must listen on 127.0.0.1")
         if not math.isfinite(header_timeout) or header_timeout <= 0:
             raise ValueError("header timeout must be finite and positive")
+        if not 0 <= transport_retries <= 16:
+            raise ValueError("transport retries must be between 0 and 16")
         self.upstream = parsed
         self.header_timeout = header_timeout
         self.proxy_port = proxy_port
         self.recovery = recovery
         self.max_retries, self.timeout, self.retry_window = max_retries, timeout, retry_window
+        self.transport_retries = transport_retries
         self.free_models = set(free_models)
         self.evidence = RelayEvidence()
         super().__init__(address, RelayHandler)
+
+    def transport_delay(self, attempt):
+        """Backoff before the next same-exit transport retry: 0.25s doubling to 4s."""
+        return min(self.TRANSPORT_BACKOFF_LIMIT,
+                   self.TRANSPORT_BACKOFF_BASE * (2 ** min(attempt, 4)))
 
     def open_upstream(self, method, path, body, headers, *, remaining=None):
         # Explicit CONNECT ignores ambient proxy/no_proxy settings. TLS verifies
@@ -380,19 +515,16 @@ class RelayHandler(BaseHTTPRequestHandler):
                     prefix = b""
                     failed_body = response.read(MAX_BODY + 1) if response.status == 429 else None
                     status = response.status
+                    # The upstream's own reset hint, captured while the 429
+                    # response is still open; absent on non-429s by definition.
+                    retry_after = response.getheader("Retry-After") if status == 429 else None
+                    json_error_body = False
                     if status == 200 and self.command == "POST":
                         # Some Zen rejections arrive as raw JSON under HTTP 200,
                         # even with an SSE content type. Inspect the first
                         # meaningful byte before committing headers; normal SSE
                         # stays live even when its first chunk is fragmented.
-                        prefix = response.read1(64 * 1024)
-                        while prefix and not prefix.strip():
-                            if len(prefix) >= 64 * 1024:
-                                raise http.client.HTTPException("oversized response preamble")
-                            chunk = response.read1(64 * 1024 - len(prefix))
-                            if not chunk:
-                                break
-                            prefix += chunk
+                        prefix = read_prefix(response)
                         if prefix.lstrip().startswith(b"{"):
                             prefix += response.read(MAX_BODY + 1 - len(prefix))
                             if len(prefix) > MAX_BODY:
@@ -405,6 +537,21 @@ class RelayHandler(BaseHTTPRequestHandler):
                             if kind == "FreeUsageLimitError" or free and kind == "RateLimitError":
                                 status, failed_body = 429, prefix
                                 prefix = b""
+                                json_error_body = True
+                    if status in (502, 503, 504) and self.command == "POST" and free:
+                        delay = server.transport_delay(transport_retries)
+                        if (transport_retries < server.transport_retries
+                                and time.monotonic() + delay < deadline
+                                and not self._client_disconnected()):
+                            # Same exit, bounded attempts with backoff: close the
+                            # rejected socket before sleeping so a permanently
+                            # failing upstream cannot hold it across the wait.
+                            response.close()
+                            conn.close()
+                            transport_retries += 1
+                            log.info("model upstream %d: transport retry %d", status, transport_retries)
+                            time.sleep(delay)
+                            continue
                     semantic_free = failed_body is not None and b"freeusagelimiterror" in failed_body.lower()
                     if status >= 400:
                         record("quota_unavailable" if status == 429 else "upstream_rejected",
@@ -414,7 +561,8 @@ class RelayHandler(BaseHTTPRequestHandler):
                         # Close rejected sockets before reloading the network engine.
                         response.close()
                         conn.close()
-                        if server.recovery.recover(exit_before):
+                        reset = egress.parse_retry_after(retry_after, now=time.time())
+                        if server.recovery.recover(exit_before, deadline=reset):
                             retries += 1
                             quota_retries += 1
                             log.info("free-model 429: exit changed; retry %d", retries)
@@ -423,9 +571,17 @@ class RelayHandler(BaseHTTPRequestHandler):
                     self.send_response(status)
                     blocked = HOP_HEADERS | {h.strip().lower() for h in response.getheader("Connection", "").split(",")}
                     for k, v in response.getheaders():
-                        if k.lower() not in blocked:
+                        if k.lower() not in blocked and not (json_error_body and k.lower() == "content-type"):
                             self.send_header(k, v)
+                    if json_error_body:
+                        # The body is the raw JSON error captured above, even
+                        # when the upstream labeled its 200 as SSE (#326).
+                        self.send_header("Content-Type", "application/json")
                     self.send_header("X-Proxy-Router-Retries", str(retries))
+                    if transport_retries:
+                        self.send_header("X-Proxy-Router-Transport-Retries", str(transport_retries))
+                        if status in (502, 503, 504):
+                            self.send_header("X-Proxy-Router-Retry-Exhausted", "transport")
                     self.send_header("Connection", "close")
                     self.end_headers()
                     headers_sent = True
@@ -437,7 +593,8 @@ class RelayHandler(BaseHTTPRequestHandler):
                             self.wfile.write(prefix)
                             self.wfile.flush()
                         # Once success/SSE headers are sent, never replay a partial
-                        # completion or tool call. Only rejected 429s are retryable.
+                        # completion or tool call. Only rejected 429s and pre-header
+                        # 5xx responses are retryable.
                         while chunk := response.read1(64 * 1024):
                             self.wfile.write(chunk)
                             self.wfile.flush()
@@ -470,7 +627,8 @@ def serve(router, args):
     with ModelRelay(("127.0.0.1", args.port), args.upstream, router._port, recovery,
                     max_retries=args.max_retries, free_models=args.free_model,
                     timeout=args.timeout, header_timeout=args.header_timeout,
-                    retry_window=args.retry_window) as server:
+                    retry_window=args.retry_window,
+                    transport_retries=args.transport_retries) as server:
         log.info("listening on 127.0.0.1:%d; upstream %s", args.port, host)
         try:
             server.serve_forever()

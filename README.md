@@ -413,8 +413,11 @@ Platform notes:
 
 - **Linux**: needs root for the TUN device + route table (iproute2)
   (`sudo proxy-router vpn on`).
-- **Windows**: needs an elevated shell and `wintun.dll` next to
-  `sing-box.exe` (drop it from the official Wintun release).
+- **Windows**: needs an elevated shell and `wintun.dll` beside
+  `sing-box.exe`. Get it from the official Wintun release
+  (https://www.wintun.net/builds/wintun-0.14.1.zip) and copy
+  `bin\amd64\wintun.dll` (or `bin\arm64` on ARM64) into the install's `bin`
+  directory; `install.ps1` detects it and prints the exact path when missing.
 - **macOS**: needs root to create the `utun` interface. Run
   `proxy-router elevate install` once; the authenticated installer snapshots
   and hashes its source, installs a minimal root-owned lifecycle helper and a
@@ -630,9 +633,10 @@ every click shells out to `router.py`, so rotation ownership, cooldowns, and
 keepalive semantics stay exactly where they are.
 
 The Tauri dashboard publishes an atomic tray-owner lease under
-`state/dashboard-owns-tray.json` and refreshes it every 15 seconds. The Python
-tray stays resident but hides its icon while that lease is fresh; it shows the
-icon again after a clean dashboard quit or when the lease expires after a crash.
+`state/dashboard-owns-tray.json` every 15 seconds (a heartbeat, not a poll-time
+write). The Python tray stays resident but hides its icon while that lease is
+fresh; it shows the icon again after a clean dashboard quit or when the lease
+expires after a crash.
 
 The tray needs two GUI dependencies beyond the stdlib-only core:
 
@@ -683,8 +687,9 @@ examples/install-tray.sh --remove   # unload + remove ~/Library/LaunchAgents/com
 ### One tray at a time (dashboard app vs tray agent)
 
 Run the Python tray normally to coordinate with the Tauri dashboard. The
-dashboard publishes `state/dashboard-owns-tray.json` every 15 seconds. Python
-stays resident and hides its icon while that lease is fresh. Clean quit removes
+dashboard publishes `state/dashboard-owns-tray.json` every 15 seconds via its
+tray-owner heartbeat. Python stays resident and hides its icon while that lease
+is fresh. Clean quit removes
 the lease; after a crash, Python reveals its icon when the 60-second lease expires.
 Installing an app bundle alone does not hide the Python tray.
 
@@ -958,6 +963,15 @@ sent, sharing the existing retry count/window. It records a transport timeout,
 not quota exhaustion; paid requests and unrotatable paths return an explicit
 504 instead. This does not make engine reloads deadline-preemptible: an
 already-started reload may still finish after the recovery window.
+Free-model 502/503/504 responses are retried on the same exit up to
+`--transport-retries` times (default 3) with exponential backoff (0.25 s
+doubling to a 4 s cap), always inside the recovery window. A retried response
+carries `X-Proxy-Router-Transport-Retries`; when the final 5xx is returned
+because the cap or window is exhausted it also carries
+`X-Proxy-Router-Retry-Exhausted: transport`. Header-timeout retries share that
+`X-Proxy-Router-Transport-Retries` counter (they are capped by `--max-retries`,
+not `--transport-retries`), so the header counts every transport-level
+re-attempt. Paid models are never replayed.
 Client disconnects suppress subsequent retries once the active header wait
 returns. The relay never replays a partially delivered successful stream. It
 listens only on loopback, verifies upstream TLS, and logs no prompts or credentials.

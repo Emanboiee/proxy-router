@@ -796,7 +796,6 @@ dialog#profile-dialog[open] .profile-editor {
 
 /* Mobile: collapse to the existing top-bar + Menu pattern used by the other
    presets, so nothing new is needed below 651px. */
-
 /* Always-visible searchable country list (Home / Overview). */
 .country-panel { display: grid; grid-template-columns: minmax(0, .75fr) minmax(0, 1.25fr); gap: var(--space-4); align-items: start; width: min(100%, 62rem); margin: var(--space-5) auto 0; padding: var(--space-4); border: var(--border); border-radius: var(--radius); background: var(--surface); text-align: left; }
 .country-current { display: grid; justify-items: start; gap: var(--s2); align-content: center; min-height: 10rem; padding: var(--space-3) var(--space-4); border-radius: var(--radius); background: var(--canvas); }

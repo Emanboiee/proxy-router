@@ -17,9 +17,9 @@ resolve router.py from the installed prefix. The engine is never started: this
 script runs no start/ensure/vpn/system-proxy command and only reads status.
 
 It also verifies the installer's private DACL on router.json, the install root
-and the providers directory, plus inheritance for files the engine generates
-later (sing-box.json and provider profiles), because those are created after
-install.ps1 has run.
+and the providers directory, inheritance for files created by ordinary tools,
+and the EXPLICIT protected DACL that the engine's own private writers apply to
+sing-box.json/last-good and imported provider profiles.
 
 .PARAMETER Archive
 Path to the published proxy-router-<version>-windows-<arch>.zip.
@@ -221,6 +221,45 @@ try {
   Assert-PrivateAcl -Path $profileFile -Label 'generated provider profile' -ExpectInherited
   Remove-Item -LiteralPath $generatedConfig -Force
   Remove-Item -LiteralPath $profileDir -Recurse -Force
+
+  # Inherited ACEs are necessary but not sufficient: the issue requires the
+  # engine's own writes to private paths to carry an EXPLICIT owner-only DACL.
+  # state.atomic_write writes sing-box.json/last-good and setup_tui imports
+  # provider profiles, so drive the installed copies of both and inspect the
+  # result instead of trusting inheritance alone.
+  Write-Step 'Verifying runtime private writes replace the DACL explicitly'
+  $aclProbeRoot = Join-Path $dest 'acl-probe'
+  $aclProbeFile = Join-Path $aclProbeRoot 'probe.json'
+  $profileSource = Join-Path $work 'acl-profile.conf'
+  @"
+[Interface]
+Address = 10.9.0.2/32
+PrivateKey = aaaabbbbccccdddd
+[Peer]
+PublicKey = xbbzzww
+Endpoint = 127.0.0.1:51820
+AllowedIPs = 10.9.0.0/24
+"@ | Set-Content -LiteralPath $profileSource -Encoding ASCII
+  $aclProbeCode = @'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root))
+import state
+import setup_tui
+state.atomic_write(root / "acl-probe" / "probe.json", "{}\n")
+result = setup_tui.import_profiles(Path(sys.argv[2]), root / "providers" / "acl-probe")
+if result["imported"] != 1:
+    raise SystemExit(f"profile import failed: {result}")
+'@
+  & python -c $aclProbeCode $dest $profileSource
+  Assert-True ($LASTEXITCODE -eq 0) "runtime private write failed with exit $LASTEXITCODE"
+  Assert-PrivateAcl -Path $aclProbeFile -Label 'runtime state write'
+  Assert-PrivateAcl -Path (Join-Path $dest 'providers\acl-probe') -Label 'runtime provider directory' -ExpectInherited
+  Assert-PrivateAcl -Path (Join-Path $dest 'providers\acl-probe\acl-profile.conf') -Label 'runtime provider profile'
+  Remove-Item -LiteralPath $aclProbeRoot -Recurse -Force
+  Remove-Item -LiteralPath (Join-Path $dest 'providers\acl-probe') -Recurse -Force
+  Remove-Item -LiteralPath $profileSource -Force
 
   Write-Step 'Deleting the extracted bundle (launcher must be self-contained)'
   Remove-Item -LiteralPath $extract -Recurse -Force

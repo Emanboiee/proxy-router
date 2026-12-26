@@ -415,7 +415,6 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
 :root[data-layout="console"] .hero-picker .hero-mode-note,
 :root[data-layout="console"] .hero-picker .server-hint,
 :root[data-layout="console"] .hero-picker .vpn-mode-control { display: none; }
-
 :root[data-layout="console"] .console-row-note {
   display: block;
   margin-top: 2px;
@@ -506,7 +505,6 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
 :root[data-layout="console"] .console-page .panel-heading h2,
 :root[data-layout="console"] .console-page .panel > h2 { font-size: 1rem; font-weight: 600; }
 :root[data-layout="console"] .console-page .section-heading .lead { color: var(--console-muted); }
-
 :root[data-layout="console"] .country-panel { width: 100%; margin: 0; padding: var(--space-3); background: var(--console-card); border-color: var(--console-line); }
 :root[data-layout="console"] .country-current { background: #111; }
 :root[data-layout="console"] .country-current-name { color: var(--console-ink); }

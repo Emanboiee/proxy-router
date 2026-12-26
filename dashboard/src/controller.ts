@@ -150,7 +150,7 @@ export class LocalController {
     if (!Array.isArray(candidate.profiles) || !Array.isArray(candidate.providers) || !candidate.settings || !candidate.theme) throw new Error('Invalid saved state');
     const profiles = candidate.profiles.map(profile => ({ ...profile, autoSubdomains: profile.autoSubdomains === true }));
     const savedTailscale = (candidate.settings as Partial<Settings>).tailscale;
-    // Default the dashboard to the newer Console UI once; a layout the user
+    // Default the dashboard to the newer Compact UI once; a layout the user
     // explicitly picked in Appearance is remembered from then on.
     const chosenLayout = readStored(LAYOUT_CHOICE_KEY);
     const layout = chosenLayout === 'vertical' || chosenLayout === 'horizontal' || chosenLayout === 'sidebar' || chosenLayout === 'console' || chosenLayout === 'compact'

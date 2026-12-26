@@ -750,6 +750,7 @@ test('profile editor adds changes and removes routing rules before saving', asyn
   await dialog.getByRole('button', { name: 'Add routing rule', exact: true }).click();
   const rules = dialog.locator('[data-route-rule]');
   await expect(rules).toHaveCount(2);
+  await expect(rules.first().getByText(/Subdomain coverage applies to these domains only/)).toBeVisible();
   await rules.nth(1).locator('[name="route-id"]').fill('discord');
   await selectWeb(rules.nth(1).locator('[name="route-provider"]'), 'warp');
   await rules.nth(1).locator('[name="route-domains"]').fill('discord.com');

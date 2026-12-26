@@ -290,7 +290,7 @@ def test_restore_reinstates_fallback_without_being_quota_gated(tmp_path):
     assert r.active_fallback("warp") == "proton"
     _mark_exhausted(r, "proton", profile, until=_FUTURE)
 
-    assert r.restore_fallback("warp", "discord.com", automatic=True) == 1
+    assert r.restore_fallback("warp", "discord.com") == 1
     assert r.active_fallback("warp") == "proton"
 
 
