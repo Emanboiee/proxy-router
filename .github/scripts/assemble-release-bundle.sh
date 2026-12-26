@@ -150,7 +150,7 @@ if [ -n "$release_tag" ]; then
   printf '%s\n' "$release_tag" > dist/proxy-router/VERSION
 fi
 
-mkdir -p dist/proxy-router/examples tools
+mkdir -p dist/proxy-router/examples dist/proxy-router/tools
 cp -R examples/. dist/proxy-router/examples/
 cp tools/ipv6_proxy.py dist/proxy-router/tools/
 
