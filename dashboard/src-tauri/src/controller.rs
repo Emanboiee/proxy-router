@@ -376,7 +376,49 @@ fn run_controller_with_python(
         return Err(format!("controller not found: {}", script.display()));
     }
     let mut command = Command::new(python);
-    command.arg(&script).args(args).current_dir(root)
+    // Running `python3 router.py` as __main__ skips __pycache__/router.*.pyc
+    // and re-parses all ~8K lines from source on every poll (~40ms on macOS,
+    // ~150ms on Windows). When the full runtime modules are present, invoke
+    // through cached bytecode modules using static -c shims (all args remain
+    // OS argv entries, never interpolated into Python source).
+    if root.join("config_schema.py").is_file() {
+        let is_fast_dashboard = args.len() == 2
+            && args[0] == "dashboard"
+            && matches!(args[1], "state" | "exit-map" | "geo-lookup")
+            && root.join("dashboard_profile_manager.py").is_file();
+        let is_fast_network = !args.is_empty()
+            && matches!(args[0], "network-status" | "network-preset")
+            && root.join("network_control.py").is_file();
+        if is_fast_dashboard {
+            command
+                .args([
+                    "-c",
+                    "import sys, config_schema, dashboard_profile_manager; from pathlib import Path; from types import SimpleNamespace; raise SystemExit(dashboard_profile_manager.run_cli(config_schema.runtime_root(Path(sys.argv[1]).resolve().parent.resolve()), SimpleNamespace(dashboard_action=sys.argv[3])))",
+                ])
+                .arg(&script)
+                .args(args);
+        } else if is_fast_network {
+            command
+                .args([
+                    "-c",
+                    "import sys, config_schema, network_control; from pathlib import Path; rc = network_control.run_fast_cli(config_schema.runtime_root(Path(sys.argv[1]).resolve().parent.resolve()), sys.argv[2:]); sys.exit(rc) if rc is not None else None; import router; sys.argv = sys.argv[1:]; raise SystemExit(router.main())",
+                ])
+                .arg(&script)
+                .args(args);
+        } else {
+            command
+                .args([
+                    "-c",
+                    "import sys, router; sys.argv = sys.argv[1:]; raise SystemExit(router.main())",
+                ])
+                .arg(&script)
+                .args(args);
+        }
+    } else {
+        command.arg(&script).args(args);
+    }
+    command
+        .current_dir(root)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     #[cfg(unix)]

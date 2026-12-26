@@ -397,6 +397,7 @@ export interface DashboardState {
   profiles: Profile[];
   providers: Provider[];
   activeProfileId: string | null;
+  exitMap?: ExitMap;
 }
 
 export async function getDashboardState(): Promise<DashboardState> {

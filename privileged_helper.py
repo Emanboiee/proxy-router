@@ -425,11 +425,18 @@ def verify_runtime_binary(metadata: RuntimeMetadata) -> None:
         os.close(fd)
 
 
-def process_state(pid: int, metadata: RuntimeMetadata, *, runner=subprocess.run) -> str:
+def process_state(
+    pid: int,
+    metadata: RuntimeMetadata,
+    *,
+    runner=subprocess.run,
+    verify_binary: bool = True,
+) -> str:
     """Return missing, match, or foreign for one root-state PID."""
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
         return "missing"
-    verify_runtime_binary(metadata)
+    if verify_binary:
+        verify_runtime_binary(metadata)
     try:
         result = runner(
             ["/bin/ps", "-p", str(pid), "-o", "uid=,command="],
@@ -452,9 +459,15 @@ def process_state(pid: int, metadata: RuntimeMetadata, *, runner=subprocess.run)
     return "foreign"
 
 
-def process_matches(pid: int, metadata: RuntimeMetadata, *, runner=subprocess.run) -> bool:
+def process_matches(
+    pid: int,
+    metadata: RuntimeMetadata,
+    *,
+    runner=subprocess.run,
+    verify_binary: bool = True,
+) -> bool:
     """Compatibility predicate for callers that only need verified liveness."""
-    return process_state(pid, metadata, runner=runner) == "match"
+    return process_state(pid, metadata, runner=runner, verify_binary=verify_binary) == "match"
 
 
 def _exact_runtime_pids(metadata: RuntimeMetadata, *, runner=subprocess.run) -> list[int]:
@@ -556,11 +569,20 @@ def _read_runtime_config(metadata: RuntimeMetadata) -> dict:
     return value
 
 
-def engine_status(metadata: RuntimeMetadata, *, runner=subprocess.run) -> dict:
+def engine_status(
+    metadata: RuntimeMetadata,
+    *,
+    runner=subprocess.run,
+    verify_binary: bool = True,
+) -> dict:
     """Report canonical root backend state without returning config secrets."""
-    verify_runtime_binary(metadata)
+    if verify_binary:
+        verify_runtime_binary(metadata)
     pid = _runtime_pid(metadata)
-    running = bool(pid is not None and process_matches(pid, metadata, runner=runner))
+    running = bool(
+        pid is not None
+        and process_matches(pid, metadata, runner=runner, verify_binary=False)
+    )
     mode = None
     if metadata.config.is_file():
         config = _read_runtime_config(metadata)
@@ -1654,7 +1676,10 @@ def main(
         install, runtime = loader(requested_uid)
         operation = parse_helper_request(args, install.uid)
         if operation == "status":
-            result = status_action(runtime)
+            if loader is load_installed_runtime and status_action is engine_status:
+                result = status_action(runtime, verify_binary=False)
+            else:
+                result = status_action(runtime)
         elif operation == "start":
             result = start_action(install, runtime)
         elif operation == "stop":

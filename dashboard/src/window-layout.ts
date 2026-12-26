@@ -9,7 +9,7 @@ export const LAYOUT_PRESETS: Record<LayoutPreset, {width: number; height: number
   sidebar: {width: 1440, height: 900},
   console: {width: 1440, height: 900},
   /** Compact default: Cloudflare WARP-like width with country selector + Connect button. */
-  compact: {width: 500, height: 820},
+  compact: {width: 520, height: 780},
 };
 
 /** Work area and frame are physical pixels; preset content sizes are logical. */

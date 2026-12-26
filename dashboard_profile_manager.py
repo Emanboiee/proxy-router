@@ -806,7 +806,12 @@ def state(root: Path) -> dict[str, Any]:
         raise DashboardError("Saved active profile is invalid")
     if active_id not in {profile.get("id") for profile in profiles}:
         active_id = profiles[0]["id"] if profiles and not store.get("profiles_initialized", False) else None
-    return {"profiles": profiles, "providers": providers, "activeProfileId": active_id}
+    return {
+        "profiles": profiles,
+        "providers": providers,
+        "activeProfileId": active_id,
+        "exitMap": _exit_map_from_rows(root, providers),
+    }
 
 
 def save_profile(root: Path, value: Any, profile_id: str | None = None) -> dict[str, Any]:
@@ -1250,14 +1255,12 @@ def _world_cooldown(root: Path, provider_id: str, server: str, now: int) -> bool
         return False
 
 
-def exit_map(root: Path) -> dict[str, Any]:
-    """Aggregate installed exits by country for the world-map selector."""
-    root = Path(root).resolve()
-    config, store = _read_config(root), _read_store(root)
+def _exit_map_from_rows(root: Path, provider_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate installed exits by country from already-loaded provider rows."""
     now = int(time.time())
     countries: dict[str, dict[str, Any]] = {}
     providers: list[dict[str, Any]] = []
-    for row in _provider_rows(root, config, store):
+    for row in provider_rows:
         servers = row.get("servers") or []
         if not servers:
             continue
@@ -1312,6 +1315,13 @@ def exit_map(root: Path) -> dict[str, Any]:
         "countries": sorted(countries.values(), key=lambda item: item["name"]),
         "providers": providers,
     }
+
+
+def exit_map(root: Path) -> dict[str, Any]:
+    """Aggregate installed exits by country for the world-map selector."""
+    root = Path(root).resolve()
+    config, store = _read_config(root), _read_store(root)
+    return _exit_map_from_rows(root, _provider_rows(root, config, store))
 
 
 def save_country_preference(root: Path, provider_id: str, country: str | None) -> dict:

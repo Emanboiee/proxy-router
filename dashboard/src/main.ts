@@ -99,6 +99,10 @@ function installDashboardState(next: DashboardState, renderNow=true): void {
   dashboardStateReady = true;
   dashboardStateError = null;
   snapshot = { ...snapshot, profiles: next.profiles, providers: next.providers, activeProfileId: next.activeProfileId };
+  if (next.exitMap) {
+    exitMap = next.exitMap;
+    exitMapError = null;
+  }
   if(renderNow) render();
 }
 async function refreshDashboardState(): Promise<DashboardState> {
@@ -476,14 +480,15 @@ async function chooseCountry(country: string): Promise<void> {
   render();
   try {
     if (isTauri() || livePreview) {
-      installDashboardState(await setProviderCountry(selectedServerProvider, country || null), false);
-      // set_provider_country already updated DashboardState and refreshed LiveStatus
-      // if it rotated; avoid triggering a 4-command refreshEngineData() cascade.
+      const next = await setProviderCountry(selectedServerProvider, country || null);
+      installDashboardState(next, false);
+      // set_provider_country already updated DashboardState (including exitMap)
+      // and refreshed LiveStatus if it rotated; avoid redundant CLI spawns.
       await Promise.allSettled([
         isTauri()
           ? getLiveStatus({ force: false }).then(live => applyLive(live))
           : Promise.resolve(),
-        refreshExitMap(),
+        next.exitMap ? Promise.resolve() : refreshExitMap(),
       ]);
     } else {
       const provider = snapshot.providers.find(item => item.id === selectedServerProvider);
@@ -1281,7 +1286,7 @@ async function refreshEngineData(options?: { skipDashboardState?: boolean }): Pr
       .catch(() => { /* keep the last good read */ }),
   ]);
 }
-function navigate(focus: boolean): void { pickerFocusSelector = ''; mapClusterOpen = ''; const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Home' && (isTauri() || livePreview)) void refreshExitMap(); if ((page === 'Connectivity' || page === 'Settings') && isTauri() && Date.now() - networkCheckedAt >= ENGINE_CONFIG_REFRESH_MS) void getNetwork().then(net => { networkState = net.presets; networkCheckedAt = Date.now(); render({ background: true }); }).catch(() => {}); }
+function navigate(focus: boolean): void { pickerFocusSelector = ''; mapClusterOpen = ''; const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Home' && (isTauri() || livePreview) && !exitMap) void refreshExitMap(); if ((page === 'Connectivity' || page === 'Settings') && isTauri() && Date.now() - networkCheckedAt >= ENGINE_CONFIG_REFRESH_MS) void getNetwork().then(net => { networkState = net.presets; networkCheckedAt = Date.now(); render({ background: true }); }).catch(() => {}); }
 function formInput(form: HTMLFormElement, name: string): string { return (new FormData(form).get(name) as string | null ?? '').trim(); }
 function readProfileDraft(form: HTMLFormElement): Omit<Profile, 'id' | 'updatedAt'> {
   if (form.hasAttribute('data-route-rules')) {
@@ -1523,9 +1528,12 @@ app.addEventListener('click', event => {
       try {
         if (isTauri() || livePreview) {
           await resolveExitCountries();
-          installDashboardState(await getDashboardState(), false);
-          exitMap = await getExitMap();
-          exitMapError = null;
+          const refreshed = await getDashboardState();
+          installDashboardState(refreshed, false);
+          if (!refreshed.exitMap) {
+            exitMap = await getExitMap();
+            exitMapError = null;
+          }
         }
         announce('Countries refreshed');
       } catch (error) {
@@ -2062,9 +2070,12 @@ if (isTauri()) {
   void (async () => {
     livePreview = await hasLivePreview();
     if (!livePreview) return;
-    try { installDashboardState(await getDashboardState(), false); }
+    let loaded: DashboardState | null = null;
+    try { loaded = await getDashboardState(); installDashboardState(loaded, false); }
     catch { /* keep fixture state */ }
-    try { exitMap = await getExitMap(); exitMapError = null; } catch { /* ignore */ }
+    if (!loaded?.exitMap) {
+      try { exitMap = await getExitMap(); exitMapError = null; } catch { /* ignore */ }
+    }
     try { await refreshStatus({ silent: true }); } catch { /* ignore */ }
     render();
   })();

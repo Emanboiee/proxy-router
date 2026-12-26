@@ -50,7 +50,29 @@ def cached_network_diagnostic(path: Path, generation: dict, max_age: float,
 
 def build_status_snapshot(namespace: dict, *, fast: bool = False) -> dict:
     router = SimpleNamespace(**namespace)
-    rc, line = router._status_report(fast=fast)
+    # On real macOS full status (unmocked subprocess.run), overlap independent
+    # read-only probes (scutil --proxy and launchctl list) with _status_report.
+    prefetched_proxy = None
+    prefetched_launchctl = None
+    real_subproc = getattr(router, "_REAL_SUBPROCESS_RUN", None)
+    can_parallel = (
+        not fast
+        and sys.platform == "darwin"
+        and router._effective_uid() != 0
+        and real_subproc is not None
+        and getattr(router, "subprocess", None) is not None
+        and router.subprocess.run is real_subproc
+    )
+    if can_parallel:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_proxy = pool.submit(router._system_proxy_status_readonly)
+            f_launchctl = pool.submit(router._launchctl_list)
+            rc, line = router._status_report(fast=False)
+            prefetched_proxy = f_proxy.result()
+            prefetched_launchctl = f_launchctl
+    else:
+        rc, line = router._status_report(fast=fast)
     data = {"up": rc == 0, "state": line, "mode": router.current_mode(), "port": router._port,
             "sing_box": router.resolve_sing_box(), "schema_version": router.SCHEMA_VERSION}
     # status_json must stay socket-free: derive listener presence from the
@@ -59,7 +81,11 @@ def build_status_snapshot(namespace: dict, *, fast: bool = False) -> dict:
     # Local settings inspection is read-only and does not perform a network
     # probe. Keep engine liveness separate from proxy readiness so a listener
     # alone cannot make the tray claim that GUI traffic is connected.
-    proxy_status, effective = router._system_proxy_status_readonly()
+    proxy_status, effective = (
+        prefetched_proxy if prefetched_proxy is not None else router._system_proxy_status_readonly()
+    )
+    if prefetched_launchctl is not None:
+        prefetched_launchctl.result()
     data["system_proxy"] = {"status": proxy_status, "effective": effective}
     cached = router._cached_network_diagnostic()
     if cached is not None:

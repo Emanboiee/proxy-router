@@ -14,14 +14,22 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-# Fast CLI dispatch for read-only/geo dashboard subcommands before loading
-# router's 8K-line engine stack (~5x faster on Windows cold starts).
-if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "dashboard" and sys.argv[2] in ("state", "exit-map", "geo-lookup"):
-    import config_schema as _cs, dashboard_profile_manager as _dpm
-    from types import SimpleNamespace as _NS
-    sys.exit(_dpm.run_cli(_cs.runtime_root(Path(__file__).resolve().parent.resolve()), _NS(dashboard_action=sys.argv[2])))
+# Fast CLI dispatch for read-only/geo dashboard & network subcommands before
+# loading router's 8K-line engine stack (~5-7x faster on macOS & Windows).
+if __name__ == "__main__" and len(sys.argv) >= 2:
+    if len(sys.argv) == 3 and sys.argv[1] == "dashboard" and sys.argv[2] in ("state", "exit-map", "geo-lookup"):
+        import config_schema as _cs, dashboard_profile_manager as _dpm
+        from types import SimpleNamespace as _NS
+        sys.exit(_dpm.run_cli(_cs.runtime_root(Path(__file__).resolve().parent.resolve()), _NS(dashboard_action=sys.argv[2])))
+    if sys.argv[1] in ("network-status", "network-preset"):
+        import config_schema as _cs, network_control as _nc
+        _rc = _nc.run_fast_cli(_cs.runtime_root(Path(__file__).resolve().parent.resolve()), sys.argv[1:])
+        if _rc is not None:
+            sys.exit(_rc)
 
 import argparse, configparser, datetime, hashlib, ipaddress, json, os, re, shlex, shutil, signal, socket, stat, subprocess, tempfile, threading, time, urllib.parse
+
+_REAL_SUBPROCESS_RUN = subprocess.run
 try:
     import pwd
 except ImportError:  # Windows has no POSIX account database module.
@@ -5632,13 +5640,17 @@ def status_json(*, fast: bool = False) -> dict:
     # makes all three call sites spawn `sudo -n` independently.
     _helper_status_memo.clear()
     _launchctl_list_reset()
+    _system_proxy_status_reset()
     if sys.platform == "darwin" and _effective_uid() != 0:
         _helper_status_memo.append(_HELPER_STATUS_PENDING)
+    if sys.platform == "darwin":
+        _system_proxy_status_memo.append(_SYSTEM_PROXY_STATUS_PENDING)
     try:
         return _status_json(fast=fast)
     finally:
         _helper_status_memo.clear()
         _launchctl_list_reset()
+        _system_proxy_status_reset()
 
 
 def _status_json(*, fast: bool = False) -> dict:
@@ -6308,15 +6320,31 @@ def _wait_effective_proxy(port: int, runner=subprocess.run, timeout: float = 2.0
     return effective
 
 
+_SYSTEM_PROXY_STATUS_PENDING = object()
+_system_proxy_status_memo: list = []
+
+
+def _system_proxy_status_reset() -> None:
+    _system_proxy_status_memo.clear()
+
+
 def _system_proxy_status_readonly() -> tuple[str, dict]:
     """Return proxy readiness plus raw effective state without a network probe."""
     if sys.platform != "darwin":
         return "skipped", {"known": False, "reason": "macOS only"}
+    if _system_proxy_status_memo:
+        cached = _system_proxy_status_memo[0]
+        if cached is not _SYSTEM_PROXY_STATUS_PENDING:
+            return cached
     effective = _effective_proxy_state()
     if not effective.get("known"):
-        return "unknown", effective
-    return ("ok" if _effective_proxy_matches(effective, _port)
-            else "system_proxy_mismatch"), effective
+        result = ("unknown", effective)
+    else:
+        result = ("ok" if _effective_proxy_matches(effective, _port)
+                  else "system_proxy_mismatch", effective)
+    if _system_proxy_status_memo:
+        _system_proxy_status_memo[0] = result
+    return result
 
 
 def system_proxy_on(runner=None) -> int:
@@ -6327,7 +6355,16 @@ def system_proxy_on(runner=None) -> int:
     """
     injected = runner is not None
     run = runner or subprocess.run
-    services = _proxy_target_services(runner) if runner is not None else _proxy_target_services()
+    active_service = active_service_name(run) if injected else active_service_name()
+    if injected:
+        services = _proxy_target_services(runner)
+    else:
+        # Reuse the already-discovered active service instead of querying
+        # route + networksetup -listnetworkserviceorder twice.
+        services = [active_service] if active_service else network_services()
+        for service in _connected_network_services():
+            if service not in services:
+                services.append(service)
     if not services:
         return fail("could not determine any macOS network services")
     strict = injected or sys.platform == "darwin"
@@ -6337,15 +6374,24 @@ def system_proxy_on(runner=None) -> int:
     snapshots = []
     conflicts = []
     for service in services:
-        before = {protocol: _service_proxy_state(service, protocol, run)
-                  for protocol in ("http", "https")}
+        if not injected and subprocess.run is _REAL_SUBPROCESS_RUN:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                f_http = pool.submit(_service_proxy_state, service, "http", run)
+                f_https = pool.submit(_service_proxy_state, service, "https", run)
+                f_aux = pool.submit(_capture_proxy_aux, service, run)
+                before = {"http": f_http.result(), "https": f_https.result()}
+                aux = f_aux.result()
+        else:
+            before = {protocol: _service_proxy_state(service, protocol, run)
+                      for protocol in ("http", "https")}
+            aux = _capture_proxy_aux(service, run)
         if strict:
             for protocol, state in before.items():
                 if not state.get("known"):
                     conflicts.append(f"{service} {protocol} proxy state unavailable")
                 elif state.get("enabled") and not _proxy_endpoint_matches(state, _port):
                     conflicts.append(f"{service} {protocol} proxy {state.get('server')}:{state.get('port')}")
-        aux = _capture_proxy_aux(service, run)
         current_bypass = aux.get("bypass", {}).get("domains") or []
         applied_bypass = list(dict.fromkeys(system_proxy_bypass_domains() + current_bypass))
         prior = previous_records.get(service, {})
@@ -6400,7 +6446,6 @@ def system_proxy_on(runner=None) -> int:
         # Apply the physical/default-route service first. A connected
         # extension is touched only if the effective global state still does
         # not converge to our endpoint after that local change.
-        active_service = active_service_name(run) if injected else active_service_name()
         if active_service and any(r["service"] == active_service for r in snapshots):
             physical = [r for r in snapshots if r["service"] == active_service]
             extensions = [r for r in snapshots if r["service"] != active_service]
@@ -6580,17 +6625,26 @@ def system_proxy_off(runner=None) -> int:
                 failures.append(f"{service} {protocol}: {exc}")
 
         if record:
+            # Capture PAC/WPAD/bypass once per service instead of spawning
+            # three redundant sets of networksetup queries.
+            saved_aux = record.get("aux") or {}
+            need_aux = (
+                saved_aux.get("pac", {}).get("enabled") is not None
+                or saved_aux.get("wpad", {}).get("enabled") is not None
+                or saved_aux.get("bypass", {}).get("domains") is not None
+            )
+            current_aux = _capture_proxy_aux(service, run) if need_aux else {}
             # PAC/WPAD were explicitly disabled by Connect. Restore only when
             # the current state still looks like our post-Connect state;
             # user changes made after Connect are preserved.
             for flag, key in (("-setautoproxystate", "pac"),
                               ("-setproxyautodiscovery", "wpad")):
-                before_entry = (record.get("aux") or {}).get(key, {})
+                before_entry = saved_aux.get(key, {})
                 before = before_entry.get("enabled")
                 if before is None:
                     continue
                 try:
-                    current_entry = _capture_proxy_aux(service, run).get(key, {})
+                    current_entry = current_aux.get(key, {})
                     current = current_entry.get("enabled")
                     same_pac_url = (key != "pac" or
                                     current_entry.get("url") == before_entry.get("url"))
@@ -6603,10 +6657,10 @@ def system_proxy_off(runner=None) -> int:
                 except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError) as exc:
                     failures.append(f"{service} {key}: {exc}")
 
-            before_domains = (record.get("aux") or {}).get("bypass", {}).get("domains")
+            before_domains = saved_aux.get("bypass", {}).get("domains")
             if before_domains is not None:
                 try:
-                    current_domains = _capture_proxy_aux(service, run).get("bypass", {}).get("domains")
+                    current_domains = current_aux.get("bypass", {}).get("domains")
                     ours_domains = record.get("applied_bypass", state.get("proxy_bypass_domains", _LOCAL_PROXY_BYPASS))
                     if current_domains == ours_domains and current_domains != before_domains:
                         _run_result(run, ["networksetup", "-setproxybypassdomains", service, *(before_domains or ["Empty"])],

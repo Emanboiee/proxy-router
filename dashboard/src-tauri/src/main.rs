@@ -888,13 +888,34 @@ async fn get_config() -> Result<Value, String> {
 /// The Python worker owns switching; this thread only publishes identity.
 #[cfg(target_os = "macos")]
 fn start_network_identity_observer(root: std::path::PathBuf) {
-    std::thread::spawn(move || loop {
-        if let Some(ssid) = wifi_identity::ssid() {
-            let _ = controller::run_controller(
-                &root, &["network-preset", "observe", "--ssid", &ssid],
-            );
+    // Poll native CoreWLAN (<0.3ms, zero process spawn) every 5s and only
+    // invoke `network-preset observe` when the SSID changed or >=20s elapsed
+    // (well inside network_control.observed_ssid's 30s TTL).
+    std::thread::spawn(move || {
+        let mut last_ssid: Option<String> = None;
+        let mut last_observed: Option<Instant> = None;
+        loop {
+            if let Some(ssid) = wifi_identity::ssid() {
+                let changed = last_ssid.as_deref() != Some(ssid.as_str());
+                let stale = last_observed
+                    .map(|at| at.elapsed() >= Duration::from_secs(20))
+                    .unwrap_or(true);
+                if changed || stale {
+                    if controller::run_controller(
+                        &root,
+                        &["network-preset", "observe", "--ssid", &ssid],
+                    )
+                    .is_ok()
+                    {
+                        last_ssid = Some(ssid);
+                        last_observed = Some(Instant::now());
+                    }
+                }
+            } else {
+                last_ssid = None;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
         }
-        std::thread::sleep(std::time::Duration::from_secs(10));
     });
 }
 

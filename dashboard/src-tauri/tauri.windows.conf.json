@@ -1,4 +1,4 @@
 {
   "bundle": { "targets": ["nsis"] },
-  "app": { "windows": [{ "label": "main", "title": "Proxy Router", "width": 1100, "height": 800, "minWidth": 480, "minHeight": 480, "resizable": true }] }
+  "app": { "windows": [{ "label": "main", "title": "Proxy Router", "width": 520, "height": 780, "minWidth": 480, "minHeight": 480, "resizable": true }] }
 }
