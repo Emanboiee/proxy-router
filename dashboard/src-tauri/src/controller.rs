@@ -6,7 +6,7 @@
 //! the real controller with the same pinned interpreter the launchd tray uses
 //! and maps the payload onto the four tray states.
 //!
-//! Issue: Emanboiee/proxy-router#144.
+//! Issue: storkrie/proxy-router#144.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
