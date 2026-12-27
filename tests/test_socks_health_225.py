@@ -101,3 +101,50 @@ def test_network_reconnect_invalidates_prior_socks_ok_record(tmp_path):
     r._invalidate_proxy_egress()
     lanes = r._degraded_lanes()
     assert any(cf in lane and "stale or unknown" in lane for lane in lanes), lanes
+
+
+def test_first_pass_without_prior_failure_is_immediately_healthy(tmp_path):
+    """The hysteresis only applies to recovery: a clean lane stays clean."""
+    r, cf = _controller(tmp_path)
+    r.record_egress(cf, r.proxy_profile_key(cf), ok=True, status=200, latency_ms=10.0)
+    assert r._degraded_lanes() == []
+
+
+def test_single_pass_after_failure_stays_degraded_until_confirmed(tmp_path):
+    """#225: one passing probe after a failure is a candidate recovery, not
+    proof. Two consecutive passes clear the lane (flap hysteresis)."""
+    r, cf = _controller(tmp_path)
+    profile = r.proxy_profile_key(cf)
+    r.record_egress(cf, profile, ok=False, error="connection refused")
+    assert any(cf in lane for lane in r._degraded_lanes())
+
+    r.record_egress(cf, profile, ok=True, status=200, latency_ms=12.0)
+    lanes = r._degraded_lanes()
+    assert any("recovering (1/2 ok probes)" in lane for lane in lanes), lanes
+
+    r.record_egress(cf, profile, ok=True, status=200, latency_ms=11.0)
+    assert r._degraded_lanes() == []
+
+
+def test_flapping_lane_does_not_toggle_green_on_every_pass(tmp_path):
+    """fail -> ok -> fail -> ok must stay degraded until two passes in a row."""
+    r, cf = _controller(tmp_path)
+    profile = r.proxy_profile_key(cf)
+    for ok in (False, True, False, True):
+        r.record_egress(cf, profile, ok=ok, status=200 if ok else None,
+                        error=None if ok else "connection refused")
+        assert any(cf in lane for lane in r._degraded_lanes()), ok
+    r.record_egress(cf, profile, ok=True, status=200)
+    assert r._degraded_lanes() == []
+
+
+def test_recovery_pending_record_is_not_usable_evidence():
+    """The egress leaf exposes the same hysteresis to every status consumer."""
+    import egress
+
+    now = int(time.time())
+    record = {"ok": True, "checked_at": now, "ok_streak": 1, "recovering": True}
+    assert egress.usable_evidence(record, now, 86400) is False
+    assert "recovering (1/2 ok probes)" in egress.degraded_detail(record, now, 86400)
+    record.update({"ok_streak": 2, "recovering": False})
+    assert egress.usable_evidence(record, now, 86400) is True

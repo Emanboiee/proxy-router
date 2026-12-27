@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-ROUTER_LINE_CAP = 8082
+ROUTER_LINE_CAP = 8000
 # ROUTER_LINE_CAP only bounds the monolith. Without a second cap, code could
 # move into a leaf and then grow there forever. One budget over every root
 # module makes extraction neutral (lines move, total stays) while real growth
@@ -29,7 +29,11 @@ ROUTER_LINE_CAP = 8082
 # +96 lines for #318 Retry-After parsing/extension helpers over main baseline.
 # +1559 lines over 24270: feat/country-selector (geo.py, country pins, exit-map,
 # bulk import), Windows/macOS perf, and #176/#225 underlay/SOCKS transition guards.
-ROOT_MODULE_LINE_CAP = 25829
+# +131 lines: #177 bounded routed probe on `start` + post-connect evidence, and
+# #225 recovery hysteresis (recovering/ok_streak fields in egress + record_egress).
+# -57 in router.py / +8 net: `_macos_dns_snapshot` extracted to macos_proxy.py
+# (#66); the delegating wrapper + leaf imports are the only added lines.
+ROOT_MODULE_LINE_CAP = 25968
 
 def _imported_names(path: Path) -> set[str]:
     tree = ast.parse(path.read_text())

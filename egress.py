@@ -382,14 +382,39 @@ def config_generation(path) -> list | None:
         return None
 
 
+# #225: after a failed probe the lane is degraded; one passing probe is only a
+# candidate recovery, not proof. Rapid flap/recovery cycles (SOCKS reject -> ok
+# -> reject) would otherwise toggle the status green on every other probe, so a
+# recovering lane needs this many consecutive passing probes before it reads
+# healthy again. Failure stays immediate: degrading never waits for a streak.
+RECOVERY_CONFIRMATIONS = 2
+
+
+def recovery_pending(record: dict | None) -> bool:
+    """#225: True while a previously failed exit has not yet confirmed recovery.
+
+    Records without the ``recovering`` marker (legacy or hand-written) are
+    never pending, so the existing evidence contract is unchanged for them.
+    """
+    return isinstance(record, dict) and record.get("recovering") is True
+
+
+def recovery_streak(record: dict | None) -> int:
+    """Consecutive passing probes recorded on a lane (#225 hysteresis)."""
+    if not isinstance(record, dict):
+        return 0
+    return _int_or_none(record.get("ok_streak")) or 0
+
+
 def usable_evidence(record: dict | None, now: int, ok_window: int,
                     generation: list | None = None) -> bool:
     """True only when a record is neither quota-dead/stale nor freshly failed.
 
     This is the status-side health verdict (#225): missing or unparseable
-    evidence is not usable, stale evidence is not usable, and a fresh failed
-    probe is not usable. Kept separate from ``exit_unusable`` so the #219
-    fallback gate keeps its documented fail-open-on-absence contract.
+    evidence is not usable, stale evidence is not usable, a fresh failed probe
+    is not usable, and a lane still confirming recovery after a failure is not
+    usable yet (flap hysteresis). Kept separate from ``exit_unusable`` so the
+    #219 fallback gate keeps its documented fail-open-on-absence contract.
     """
     if not isinstance(record, dict) or not record:
         return False
@@ -401,7 +426,9 @@ def usable_evidence(record: dict | None, now: int, ok_window: int,
         # a record with no generation key at all is legacy and stays usable.
         if not isinstance(stamped, (list, tuple)) or list(stamped) != list(generation):
             return False
-    return not exit_unusable(record, now, ok_window) and not fresh_failure(record, now, ok_window)
+    return (not exit_unusable(record, now, ok_window)
+            and not fresh_failure(record, now, ok_window)
+            and not recovery_pending(record))
 
 
 def degraded_detail(record: dict | None, now: int, ok_window: int,
@@ -419,6 +446,10 @@ def degraded_detail(record: dict | None, now: int, ok_window: int,
         stamped = record.get("generation")
         if not isinstance(stamped, (list, tuple)) or list(stamped) != list(generation):
             return "egress health from previous config generation"
+    # #225: a lane recovering from a failure reports its confirmation progress
+    # instead of claiming either healthy or a fresh failure.
+    if record.get("ok") is True and recovery_pending(record):
+        return f"recovering ({recovery_streak(record)}/{RECOVERY_CONFIRMATIONS} ok probes)"
     # A FRESH ok=true probe rode the tunnel and is authoritative: mirror the
     # fresh_failure override so a recovered exit cannot misreport an old CONNECT
     # rejection as its cause (#225 correctness council). A STALE ok=true record

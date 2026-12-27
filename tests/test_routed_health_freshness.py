@@ -117,3 +117,79 @@ def test_no_routed_target_does_not_report_success(generation_cache, monkeypatch)
     monkeypatch.setattr(router, "_macos_dns_snapshot", lambda *_: {})
     monkeypatch.setattr(router, "_providers", {})
     assert router._network_diagnostic(runner=object())["status"] == "routed_probe_skipped"
+
+
+# --- #177: bounded inline routed probe on `start` (proxy mode) ---------------
+
+def _start_probe_controller(tmp_path):
+    from tests.test_router_regressions import load_router
+
+    r = load_router(tmp_path)
+    r._providers = {"warp": {"socks5": {"host": "127.0.0.1", "port": 2181}}}
+    r._routes = [{"id": "route-warp", "provider": "warp"}]
+    r._port = 2080
+    r.is_proxy_provider = lambda name: True
+    r.proxy_upstream = lambda name: ("127.0.0.1", 2181)
+    r.active_fallback = lambda name: None
+    r.probe_url_for = lambda name: "https://discord.com/"
+    r.unsafe_probe_target = lambda url: None
+    return r
+
+
+def test_start_probe_caches_fresh_routed_evidence(tmp_path):
+    r = _start_probe_controller(tmp_path)
+    seen = {}
+    def probe(**kwargs):
+        seen.update(kwargs)
+        return {"ok": True, "latency_ms": 12.5, "status": 200, "error": None, "block_reason": None}
+    r.probe_egress = probe
+
+    diagnostic = r._start_routed_probe(deadline=1.0)
+
+    assert diagnostic["status"] == "ok"
+    assert seen["timeout"] == 1.0 and seen["url"] == "https://discord.com/"
+    cached = r._cached_network_diagnostic()
+    assert cached["stale"] is False and cached["status"] == "ok"
+    assert r._degraded_lanes() == []
+
+
+def test_start_probe_failure_is_bounded_and_degraded(tmp_path, monkeypatch):
+    r = _start_probe_controller(tmp_path)
+    r.probe_egress = lambda **_: {"ok": False, "latency_ms": None, "status": None,
+                                  "error": "timeout", "block_reason": None}
+    monkeypatch.setattr(r.provider_lifecycle, "warp_hint_for_providers",
+                        lambda _providers: "restart WARP")
+
+    diagnostic = r._start_routed_probe(deadline=0.25)
+
+    assert diagnostic["status"] == "routed_path_failed"
+    assert diagnostic["recovery"] == "restart WARP"
+    cached = r._cached_network_diagnostic()
+    assert cached["stale"] is False and cached["status"] == "routed_path_failed"
+    assert any("route-warp" in lane for lane in r._degraded_lanes())
+
+
+def test_start_probe_without_routed_target_leaves_cache_untouched(tmp_path):
+    r = _start_probe_controller(tmp_path)
+    r._providers = {}
+    assert r._start_routed_probe(deadline=0.25) is None
+    assert r._cached_network_diagnostic() is None
+
+
+def test_start_cli_runs_bounded_routed_probe_in_proxy_mode(tmp_path, monkeypatch):
+    r = _start_probe_controller(tmp_path)
+    monkeypatch.setattr(r.sys, "argv", ["router.py", "start"])
+    monkeypatch.setattr(r.sys, "platform", "linux")
+    r.load_config = lambda: 0
+    r.route_watcher_stop = lambda: None
+    r.route_watcher_start = lambda: 0
+    r.ensure_tray_started = lambda: None
+    r._with_lock = lambda action, timeout=None: action()
+    r.engine_start = lambda: 0
+    r._clear_manual_off = lambda: 0
+    r.current_mode = lambda: "proxy"
+    calls = []
+    r._start_routed_probe = lambda: calls.append("probe") or {"status": "ok", "recovery": None}
+
+    assert r.main() == 0
+    assert calls == ["probe"]

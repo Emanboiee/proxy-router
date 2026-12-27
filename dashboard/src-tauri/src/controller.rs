@@ -579,6 +579,18 @@ pub fn connection_state(status: &Value) -> &'static str {
     "connected"
 }
 
+/// #177: refine an unverified ("stale") verdict to "connecting" while the
+/// bounded background network check is in flight, so a fresh connect shows
+/// Connecting… instead of "Status is out of date". Every other state is left
+/// untouched: a healthy or degraded reading never becomes connecting.
+pub fn post_connect_state(base: &'static str, connecting: bool) -> &'static str {
+    if connecting && base == "stale" {
+        "connecting"
+    } else {
+        base
+    }
+}
+
 /// Tray state for a status fetch, so a dead controller is visible as failed
 /// rather than silently frozen on the last good value.
 pub fn state_for_result(result: &Result<Value, String>) -> &'static str {
@@ -717,6 +729,15 @@ mod tests {
             "state": "proxy listener answering on 127.0.0.1:2080 (not our engine)"
         });
         assert_eq!(connection_state(&status), "degraded");
+    }
+
+    #[test]
+    fn connecting_only_refines_an_unverified_reading() {
+        assert_eq!(post_connect_state("stale", true), "connecting");
+        assert_eq!(post_connect_state("stale", false), "stale");
+        assert_eq!(post_connect_state("connected", true), "connected");
+        assert_eq!(post_connect_state("degraded", true), "degraded");
+        assert_eq!(post_connect_state("disconnected", true), "disconnected");
     }
 
     #[test]

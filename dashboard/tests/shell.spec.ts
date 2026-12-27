@@ -85,7 +85,7 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
     await expect(page.getByRole('navigation').getByRole('link', { name: 'Routing', exact: true })).toHaveCount(0);
     await expect(page.getByText('Your routes.', { exact: true })).toHaveCount(0);
     await expect(page.locator('#home-profile')).toBeVisible();
-    for (const [value, title] of Object.entries({ connected: 'Connected', degraded: 'Needs attention', offline: 'Network unavailable', stale: 'Status is out of date', failed: 'Couldn’t read status', empty: 'Make it yours', disconnected: 'Disconnected', loading: 'Checking status' })) {
+    for (const [value, title] of Object.entries({ connected: 'Connected', connecting: 'Connecting…', degraded: 'Needs attention', offline: 'Network unavailable', stale: 'Status is out of date', failed: 'Couldn’t read status', empty: 'Make it yours', disconnected: 'Disconnected', loading: 'Checking status' })) {
       await page.getByRole('button', { name: 'Preview states' }).click();
       await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
       if (value === 'connected') {

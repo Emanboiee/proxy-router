@@ -398,7 +398,7 @@ fn show_dashboard<R: Runtime>(app: &AppHandle<R>) {
 fn tray_icon_bytes(state: &str) -> &'static [u8] {
     match state {
         "connected" => include_bytes!("../icons/tray-connected.rgba"),
-        "degraded" | "stale" => include_bytes!("../icons/tray-degraded.rgba"),
+        "degraded" | "stale" | "connecting" => include_bytes!("../icons/tray-degraded.rgba"),
         "failed" => include_bytes!("../icons/tray-failed.rgba"),
         _ => include_bytes!("../icons/tray-disconnected.rgba"),
     }
@@ -412,6 +412,7 @@ fn tray_tooltip(state: &str) -> Result<&'static str, String> {
     match state {
         "connected" => Ok("Proxy Router · Connected"),
         "degraded" | "stale" => Ok("Proxy Router · Needs attention"),
+        "connecting" => Ok("Proxy Router · Connecting…"),
         "failed" => Ok("Proxy Router · Controller unavailable"),
         "disconnected" | "offline" | "empty" | "loading" => Ok("Proxy Router · Disconnected"),
         _ => Err("Unknown connection state".to_string()),
@@ -491,17 +492,14 @@ fn run_refresh_locked<R: Runtime>(
             fast
         }
     };
-    let state = controller::state_for_result(&result).to_string();
+    let base_state = controller::state_for_result(&result);
     let (payload, detail) = match result {
         Ok(value) => (Some(value), None),
         Err(error) => (None, Some(error)),
     };
-    if let Some(live) = app.try_state::<LiveStatus>() {
-        live.publish(state.clone(), payload.clone(), detail.clone());
-    }
-    if let Err(error) = apply_tray_state(app, &state) {
-        eprintln!("tray: {error}");
-    }
+    // #177: start the bounded background network check BEFORE publishing so the
+    // same reading that triggers it can report "connecting" instead of "stale"
+    // while the check is in flight.
     if let Some(status) = payload.as_ref() {
         if let Some(refresh) = app.try_state::<network_refresh::NetworkRefresh>() {
             if refresh.try_start(status, Instant::now()) {
@@ -516,6 +514,17 @@ fn run_refresh_locked<R: Runtime>(
                 });
             }
         }
+    }
+    let connecting = app
+        .try_state::<network_refresh::NetworkRefresh>()
+        .map(|refresh| refresh.connecting(Instant::now()))
+        .unwrap_or(false);
+    let state = controller::post_connect_state(base_state, connecting).to_string();
+    if let Some(live) = app.try_state::<LiveStatus>() {
+        live.publish(state.clone(), payload.clone(), detail.clone());
+    }
+    if let Err(error) = apply_tray_state(app, &state) {
+        eprintln!("tray: {error}");
     }
     (state, payload, detail)
 }
@@ -1621,7 +1630,7 @@ mod tests {
 
     #[test]
     fn tray_assets_cover_the_connection_states() {
-        for state in ["connected", "disconnected", "degraded", "failed", "offline"] {
+        for state in ["connected", "connecting", "disconnected", "degraded", "failed", "offline"] {
             assert_eq!(tray_icon_bytes(state).len(), 32 * 32 * 4);
             assert_eq!(
                 tray_icon(state).expect("tray asset").rgba().len(),
@@ -1637,6 +1646,7 @@ mod tests {
             "Proxy Router · Connected"
         );
         assert!(tray_tooltip("degraded").unwrap().contains("attention"));
+        assert!(tray_tooltip("connecting").unwrap().contains("Connecting"));
         assert!(tray_tooltip("failed").unwrap().contains("unavailable"));
         assert!(tray_tooltip("disconnected")
             .unwrap()
