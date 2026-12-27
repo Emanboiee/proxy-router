@@ -33,9 +33,12 @@ def _stage(tmp_path: Path) -> Path:
         src = REPO / extra
         if src.is_file():
             shutil.copy2(src, dist / extra)
-    shutil.copytree(REPO / "guides", dist / "guides")
-    shutil.copytree(REPO / "rulesets", dist / "rulesets")
-    shutil.copytree(REPO / "examples", dist / "examples")
+    # Stray interpreter caches in a developer checkout are not part of the
+    # bundle; copying them made the empty-ruleset injection below crash.
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store")
+    shutil.copytree(REPO / "guides", dist / "guides", ignore=ignore)
+    shutil.copytree(REPO / "rulesets", dist / "rulesets", ignore=ignore)
+    shutil.copytree(REPO / "examples", dist / "examples", ignore=ignore)
     (dist / "bin").mkdir(exist_ok=True)
     return dist
 
@@ -104,7 +107,7 @@ def test_missing_ruleset_fails_the_gate(tmp_path):
 def test_empty_ruleset_fails_the_gate(tmp_path):
     bundle = _stage(tmp_path / "s")
     for item in (bundle / "rulesets").iterdir():
-        item.unlink()
+        shutil.rmtree(item) if item.is_dir() else item.unlink()
     prefix = tmp_path / "prefix"
     assert _install(bundle, prefix, "v1").returncode == 0
     rc, err, _out = _smoke(prefix)
