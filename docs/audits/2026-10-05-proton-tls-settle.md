@@ -21,11 +21,11 @@ HTTPS probe succeeds.
 
 | PR | Prior change | Relationship to this audit |
 | --- | --- | --- |
-| [#35](https://github.com/Emanboiee/proxy-router/pull/35) | Settle-aware probing and service-appropriate probe targets | Already documented early TLS failures recovering after 8–20 seconds; its earlier audit found 26 usable exits. |
-| [#37](https://github.com/Emanboiee/proxy-router/pull/37) | Curl probes and transport-blip retry | Improved probe transport and steady-state retry. |
-| [#79](https://github.com/Emanboiee/proxy-router/pull/79) | Poll the settle window instead of sleeping through it | Returns when readiness is observed; the configured maximum is not a fixed sleep. |
-| [#118](https://github.com/Emanboiee/proxy-router/pull/118) | Target-scoped TLS strikes and quarantine | Separates repeated TLS failures from connection/DNS failure policy and defers TLS quarantine during settling. |
-| [#188](https://github.com/Emanboiee/proxy-router/pull/188) | Reject TLS failures as usable egress | Prevents false healthy sweep, fallback, and TUN-readiness results; preserves probe error evidence. |
+| [#35](https://github.com/storkrie/proxy-router/pull/35) | Settle-aware probing and service-appropriate probe targets | Already documented early TLS failures recovering after 8–20 seconds; its earlier audit found 26 usable exits. |
+| [#37](https://github.com/storkrie/proxy-router/pull/37) | Curl probes and transport-blip retry | Improved probe transport and steady-state retry. |
+| [#79](https://github.com/storkrie/proxy-router/pull/79) | Poll the settle window instead of sleeping through it | Returns when readiness is observed; the configured maximum is not a fixed sleep. |
+| [#118](https://github.com/storkrie/proxy-router/pull/118) | Target-scoped TLS strikes and quarantine | Separates repeated TLS failures from connection/DNS failure policy and defers TLS quarantine during settling. |
+| [#188](https://github.com/storkrie/proxy-router/pull/188) | Reject TLS failures as usable egress | Prevents false healthy sweep, fallback, and TUN-readiness results; preserves probe error evidence. |
 
 The basic warmup behavior was therefore already fixed. The follow-up addresses
 remaining settle-policy gaps: premature connection cooldown, probe I/O budget,
@@ -53,8 +53,8 @@ Singapore path.
 The initial quick scan destroyed fresh tunnels after immediate probes, before
 their settle window. Its claim that 22 profiles were persistently unusable was
 incorrect. The correction is recorded on
-[PR #188](https://github.com/Emanboiee/proxy-router/pull/188#issuecomment-5994070341)
-and [issue #177](https://github.com/Emanboiee/proxy-router/issues/177#issuecomment-5994071024).
+[PR #188](https://github.com/storkrie/proxy-router/pull/188#issuecomment-5994070341)
+and [issue #177](https://github.com/storkrie/proxy-router/issues/177#issuecomment-5994071024).
 Issue #177 remains broader than these TLS fixes and is not closed by this audit.
 
 ## Evidence retained locally

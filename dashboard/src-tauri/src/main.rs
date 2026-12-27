@@ -5,7 +5,7 @@
 //! build-time fixture, so it reported "Disconnected" while the router was up.
 //! It now polls the real controller through [`controller`] and paints
 //! connected / degraded / failed / disconnected from live state
-//! (Emanboiee/proxy-router#144).
+//! (storkrie/proxy-router#144).
 
 mod controller;
 mod wifi_identity;
