@@ -1,5 +1,14 @@
 import {test, expect} from '@playwright/test';
 
+// The dashboard now opens in Compact by default; expand to the full Console
+// app for legacy specs that navigate the full chrome.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'console'); } catch {}
+  });
+});
+
+
 /**
  * C8/C10 — the Throughput card carries cheap, derived sample details (peak,
  * latest, average) with an honesty marker. C10 moved them into a hover/focus

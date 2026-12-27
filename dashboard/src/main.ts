@@ -1,12 +1,16 @@
 import {resizeNativeWindow} from './window-layout';
 import {installWebSelects, syncWebSelects} from './web-select';
 import {applyDashboardPalette, polishDashboard} from './dashboard-polish';
-import {connectionControls, serverInventory} from './server-controls';
+import {connectionControls, countryInventory, countryList, nordLocationsList} from './server-controls';
+import {flagImage, globeIcon, expandIcon, collapseIcon} from './icons';
+import {WORLD_PATHS} from './world-paths';
 import './tokens.css';
 import './style.css';
 import './console.css';
+import './home-redesign.css';
+import './nord-overview.css';
 import {hydrateConsoleLogos, logoSource} from './console-logos';
-import { LocalController, manageDashboardServer, saveServerPreference, switchDashboardServer, applyEngineAction, applyDashboardProfile, deleteDashboardProfile, deleteDashboardProvider, getCachedLiveStatus, getDashboardState, getLiveStatus, getPreviewStatus, reportNavigationDone, reportPreviewFrame, saveDashboardProfile, saveDashboardProvider, setTrayStatus, states, type Accent, type Connection, type DashboardState, type Density, type FallbackMode, type LayoutPreset, type MotionSpeed, type PreviewState, type Profile, type Provider, type ProviderKind, type RouteMode, type Scheme, type Snapshot, type Status, type TailscaleMode } from './controller';
+import { LocalController, manageDashboardServer, saveServerPreference, switchDashboardServer, applyEngineAction, applyDashboardProfile, deleteDashboardProfile, deleteDashboardProvider, getCachedLiveStatus, getDashboardState, getLiveStatus, getPreviewStatus, getExitMap, hasLivePreview, resolveExitCountries, setProviderCountry, reportNavigationDone, reportPreviewFrame, saveDashboardProfile, saveDashboardProvider, setTrayStatus, states, type Accent, type Connection, type DashboardState, type ExitMap, type Density, type FallbackMode, type LayoutPreset, type MotionSpeed, type PreviewState, type Profile, type Provider, type ProviderKind, type RouteMode, type Scheme, type Snapshot, type Status, type TailscaleMode } from './controller';
 import { open as openNativeFile } from '@tauri-apps/plugin-dialog';
 import { isTauri } from '@tauri-apps/api/core';
 import { parseProfileExport } from './controller';
@@ -51,7 +55,14 @@ let livePayload: Record<string, unknown> | null = null;
 let routingState: RoutingState | null = null;
 let selectedServerProvider='';
 let renderedPageMarkup = '';
-let serverDialogOpener: HTMLElement | null=null;
+/** Focus to restore after a re-render (e.g. the country row that was just clicked). */
+let pickerFocusSelector = '';
+/** Open map cluster key (comma-separated country codes) or empty. */
+let mapClusterOpen = '';
+let exitMap: ExitMap | null = null;
+let exitMapError: string | null = null;
+/** Dev-server bridge flag: browser preview reading the real proxy-router runtime. */
+let livePreview = false;
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
 const copy: Record<PreviewState, [string, string]> = {
@@ -69,10 +80,7 @@ const accents: { id: Accent; name: string; colour: string }[] = [
   { id: 'moss', name: 'Moss', colour: '#a8ddb0' }, { id: 'iris', name: 'Iris', colour: '#c9b7ff' },
 ];
 
-app.innerHTML = `<aside class="rail"><header><img class="rail-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="32" height="32" decoding="async"><strong>proxy router</strong><button id="menu" aria-expanded="false" aria-controls="nav">Menu</button></header><nav id="nav" aria-label="Primary">${pages.map(item => `<a href="#${item.toLowerCase()}"><span class="nav-label" data-label="${item}" data-console-label="${consoleNavLabel(item)}">${item}</span></a>`).join('')}</nav><div class="rail-status"><span class="status-dot" aria-hidden="true"></span><span id="rail-status">Local controller</span></div></aside><div class="workspace"><div class="topbar" role="banner"><a class="console-crumb" href="#home" aria-label="Home"><img class="crumb-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="26" height="26" decoding="async"><span class="crumb-text">Proxy Router <span class="crumb-sep">/</span> <span id="crumb-page">Overview</span></span></a><span class="view-heading" aria-hidden="true"><span id="view-breadcrumb" class="eyebrow">Overview</span><span id="view-title">Home</span></span><span id="page-label">Home</span><span class="topbar-actions"><span class="badge" id="prototype-badge">Local prototype</span><span id="toast" role="status" aria-live="polite"></span></span></div><main id="main" tabindex="-1"></main><footer><span>Local data · router changes stay behind the controller</span><button id="preview" type="button">Preview states</button></footer></div><dialog id="preview-dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title">Preview a connection state</h2><p>These examples review the interface. They do not change your network or VPN.</p><label for="scenario">Connection state</label><select id="scenario">${states.map(item => `<option value="${item}">${copy[item][0]}</option>`).join('')}</select><div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button value="apply" class="primary">Show preview</button></div></form></dialog><dialog id="import-dialog" aria-labelledby="import-title"><form id="import-form" method="dialog"><h2 id="import-title">Import a profile</h2><p>Paste a proxy-router profile export. It is saved locally on this computer.</p><label for="profile-json">Profile JSON</label><textarea id="profile-json" rows="8" required placeholder="Profile export JSON"></textarea><div class="dialog-actions"><button value="cancel">Cancel</button><button value="import" class="primary">Import profile</button></div></form></dialog><dialog id="profile-dialog" aria-labelledby="profile-dialog-title"></dialog><dialog id="provider-dialog" aria-labelledby="provider-dialog-title"></dialog>`;
-app.insertAdjacentHTML('beforeend', '<dialog id="server-dialog" aria-labelledby="server-dialog-title"><div class="server-dialog-heading"><h2 id="server-dialog-title">Installed servers</h2><button type="button" data-action="close-servers">Close</button></div><label for="server-search">Search installed servers</label><input id="server-search" type="search" placeholder="Server name"><div id="server-inventory"></div><p id="server-dialog-feedback" role="status"></p></dialog>');
-const serverDialog=document.querySelector<HTMLDialogElement>('#server-dialog')!;
-serverDialog.addEventListener('close',()=>{ const opener=serverDialogOpener?.isConnected?serverDialogOpener:main.querySelector<HTMLElement>('[data-action="manage-servers"]'); opener?.focus(); });
+app.innerHTML = `<aside class="rail"><header><img class="rail-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="32" height="32" decoding="async"><strong>proxy router</strong><button id="menu" aria-expanded="false" aria-controls="nav">Menu</button></header><nav id="nav" aria-label="Primary">${pages.map(item => `<a href="#${item.toLowerCase()}"><span class="nav-label" data-label="${item}" data-compact-label="${consoleNavLabel(item)}" data-console-label="${consoleNavLabel(item)}">${item}</span></a>`).join('')}</nav><div class="rail-status"><span class="status-dot" aria-hidden="true"></span><span id="rail-status">Local controller</span></div></aside><div class="workspace"><div class="topbar" role="banner"><button type="button" id="expand-app" data-action="expand-app" aria-label="Expand to full app" title="Expand to full app">${expandIcon}</button><button type="button" id="collapse-app" data-action="collapse-app" aria-label="Back to compact view" title="Back to compact view" hidden>${collapseIcon}</button><a class="console-crumb" href="#home" aria-label="Home"><img class="crumb-logo" src="/gremlin-cat-goblin-cat.gif" alt="" width="26" height="26" decoding="async"><span class="crumb-text">Proxy Router <span class="crumb-sep">/</span> <span id="crumb-page">Overview</span></span></a><span class="view-heading" aria-hidden="true"><span id="view-breadcrumb" class="eyebrow">Overview</span><span id="view-title">Home</span></span><span id="page-label">Home</span><span class="topbar-actions"><span class="badge" id="prototype-badge">Local prototype</span><span id="toast" role="status" aria-live="polite"></span></span></div><main id="main" tabindex="-1"></main><footer><span>Local data · router changes stay behind the controller</span><button id="preview" type="button">Preview states</button></footer></div><dialog id="preview-dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title">Preview a connection state</h2><p>These examples review the interface. They do not change your network or VPN.</p><label for="scenario">Connection state</label><select id="scenario">${states.map(item => `<option value="${item}">${copy[item][0]}</option>`).join('')}</select><div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button value="apply" class="primary">Show preview</button></div></form></dialog><dialog id="import-dialog" aria-labelledby="import-title"><form id="import-form" method="dialog"><h2 id="import-title">Import a profile</h2><p>Paste a proxy-router profile export. It is saved locally on this computer.</p><label for="profile-json">Profile JSON</label><textarea id="profile-json" rows="8" required placeholder="Profile export JSON"></textarea><div class="dialog-actions"><button value="cancel">Cancel</button><button value="import" class="primary">Import profile</button></div></form></dialog><dialog id="profile-dialog" aria-labelledby="profile-dialog-title"></dialog><dialog id="provider-dialog" aria-labelledby="provider-dialog-title"></dialog>`;
 const main = document.querySelector<HTMLElement>('#main')!;
 const previewDialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!;
 const importDialog = document.querySelector<HTMLDialogElement>('#import-dialog')!;
@@ -91,6 +99,10 @@ function installDashboardState(next: DashboardState, renderNow=true): void {
   dashboardStateReady = true;
   dashboardStateError = null;
   snapshot = { ...snapshot, profiles: next.profiles, providers: next.providers, activeProfileId: next.activeProfileId };
+  if (next.exitMap) {
+    exitMap = next.exitMap;
+    exitMapError = null;
+  }
   if(renderNow) render();
 }
 async function refreshDashboardState(): Promise<DashboardState> {
@@ -100,6 +112,12 @@ async function refreshDashboardState(): Promise<DashboardState> {
 }
 function announce(message: string): void { const toast = document.querySelector('#toast')!; toast.textContent = message; window.setTimeout(() => { if (toast.textContent === message) toast.textContent = ''; }, 2600); const region = document.querySelector('#announcement')!; region.textContent = message; }
 let nativeLayout: LayoutPreset | undefined;
+// Local-only preview shortcut: open http://127.0.0.1:1420/?layout=console to land
+// straight in the Signal Console layout without changing the saved theme.
+if (!isTauri() && new URLSearchParams(location.search).get('layout') === 'console') {
+  controller.setPreviewLayout('console');
+  snapshot = controller.snapshot();
+}
 function applyTheme(): void {
   const root = document.documentElement;
   root.dataset.scheme = snapshot.theme.scheme; root.dataset.accent = snapshot.theme.accent; root.dataset.density = snapshot.theme.density; root.dataset.layout = snapshot.theme.layout; root.dataset.contrast = snapshot.theme.contrast; root.dataset.motionSpeed = snapshot.theme.motionSpeed; root.dataset.motion = snapshot.theme.reducedMotion ? 'reduced' : 'full';
@@ -263,22 +281,33 @@ function chooseProfileOption(option: HTMLElement): void {
   } else if (option.dataset.profileOption) void selectProfile(option.dataset.profileOption);
 }
 
+const homeShieldSvg = `<svg viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+  <circle class="shield-orbit" cx="60" cy="60" r="54" />
+  <path class="shield-body" d="M60 22 94 34v25c0 21-14.5 34.5-34 40-19.5-5.5-34-19-34-40V34l34-12Z" />
+  <path class="shield-bolt" d="M63 45 50 64h11l-4 13 14-20H60l3-12Z" />
+</svg>`;
+
+function homeProfileControl(label = 'Mode'): string {
+  const profile = activeProfile();
+  return `<div class="mode-selector home-profile-select" data-profile-picker><span id="home-profile-label">${esc(label)}</span><span class="select-wrap custom-select"><button type="button" role="combobox" class="select-trigger" id="home-profile" data-profile-trigger aria-labelledby="home-profile-label" aria-haspopup="listbox" aria-expanded="false" aria-controls="home-profile-options"><span class="select-value">${esc(profile.name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="home-profile-options" role="listbox" aria-labelledby="home-profile-label" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></span></div>`;
+}
+
 function homePage(): string {
   if (isTauri()) return liveHomePage();
-  const [title, description] = statusTitle(); const profile = activeProfile(); const provider = activeProvider();
-  const action = previewState === 'connected' ? button('Disconnect', 'disconnect', 'danger') : previewState === 'disconnected' ? button('Connect', 'connect', 'primary') : previewState === 'failed' || previewState === 'stale' ? button('Refresh preview', 'refresh', 'primary') : button('Reconnect', 'reconnect', 'primary');
-  const routeInfo = profile.routeMode === 'selective' ? `${profile.domains.length} ${profile.domains.length === 1 ? 'site' : 'sites'}` : routeLabel(profile.routeMode);
-  const compactStatus = `${provider ? `${provider.name} · ${provider.latency ?? '—'} ms` : 'Direct'} · ${routeInfo} · ${fallbackLabel(profile.fallback)}`;
+  const [title, description] = statusTitle();
+  const action = previewState === 'connected' ? button('Disconnect', 'disconnect', 'quiet home-connect-btn') : previewState === 'disconnected' ? button('Connect', 'connect', 'primary home-connect-btn') : previewState === 'failed' || previewState === 'stale' ? button('Refresh preview', 'refresh', 'primary home-connect-btn') : button('Reconnect', 'reconnect', 'primary home-connect-btn');
+  const exitCountry = homeCountryExitLabel();
   return `<section class="page-section home-page" data-state="${previewState}">
-    <div class="connection-hero">
-      <div class="connection-emblem" aria-hidden="true"><img src="/gremlin-cat-goblin-cat.gif" alt="" width="88" height="88" decoding="async"></div>
-      <h1 tabindex="-1">${title}</h1>
+    <div class="connection-hero home-hero-card">
+      <div class="connection-emblem" aria-hidden="true">${homeShieldSvg}</div>
+      <div class="hero-status-line"><span class="status-dot" aria-hidden="true"></span><h1 tabindex="-1">${title}</h1></div>
       <p class="lead">${description}</p>
       <div class="hero-actions">${action}</div>
       ${heroActionError()}
-      <div class="mode-selector" data-profile-picker><span id="home-profile-label">Mode</span><span class="select-wrap custom-select"><button type="button" role="combobox" class="select-trigger" id="home-profile" data-profile-trigger aria-labelledby="home-profile-label" aria-haspopup="listbox" aria-expanded="false" aria-controls="home-profile-options"><span class="select-value">${esc(profile.name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="home-profile-options" role="listbox" aria-labelledby="home-profile-label" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></span></div>
-      <p class="connection-status" aria-label="Connection status"><span>${esc(compactStatus)}</span><a class="text-link" href="#profiles">Edit profile <span aria-hidden="true">↗</span></a></p>
+      <p class="home-next-exit">${exitCountry ? `Next exit · <strong>${esc(exitCountry)}</strong>` : 'Next exit · Fastest'}</p>
+      ${homeProfileControl('Mode')}
     </div>
+    <div class="home-country-slot">${homeCountrySelector()}</div>
   </section>`;
 }
 
@@ -328,21 +357,15 @@ function consoleHomePage(): string {
   return `<section class="page-section console-page" data-state="${previewState}">
     <div class="console-head">
       <h1 class="console-title" tabindex="-1">${esc(title)}</h1>
-      <div class="console-head-actions"><a class="console-routes-link" href="#profiles">Routes →</a><div class="console-profile-picker" data-profile-picker><button type="button" role="combobox" class="select-trigger" data-profile-trigger aria-label="Select profile" aria-haspopup="listbox" aria-expanded="false" aria-controls="console-profile-options"><span class="select-value">${esc(profile.name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="console-profile-options" role="listbox" aria-label="Profiles" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></div></div>
+      <div class="console-head-actions"><button type="button" class="console-collapse-btn" data-action="collapse-app" aria-label="Back to compact view" title="Back to compact view">${collapseIcon}</button><a class="console-routes-link" href="#profiles">Routes →</a><div class="console-profile-picker" data-profile-picker><button type="button" role="combobox" class="select-trigger" data-profile-trigger aria-label="Select profile" aria-haspopup="listbox" aria-expanded="false" aria-controls="console-profile-options"><span class="select-value">${esc(profile.name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="console-profile-options" role="listbox" aria-label="Profiles" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></div></div>
     </div>
-    <div class="grid g-hero">
-      <section class="card hero" aria-label="Connection">
-        <button type="button" class="power" data-action="${action}" aria-label="${actionLabel}" aria-pressed="${connected}" ${busy ? 'disabled' : ''}>
-          <svg viewBox="0 0 156 156" aria-hidden="true"><circle class="track" cx="78" cy="78" r="74"/><circle class="arc" cx="78" cy="78" r="74"/></svg>
-          <span class="node"><svg class="power-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg></span>
-        </button>
-        <div class="hero-mode">
-          <span class="badge" id="console-live-vpn-mode" aria-label="Live VPN mode">${esc(modeLabel())}</span>
-          ${vpnModeControl()}
-        </div>
+    <div class="nord-board">
+      <section class="card hero nord-hero" aria-label="Connection">
+        ${consoleCountryHero()}
       </section>
       <div class="right-col">
-        <div class="card">
+        ${consoleWorldMap()}
+        <div class="card nord-throughput">
           <div class="card-h"><h2>Throughput</h2><div class="legend"><span class="sample-chip">Sample</span><span><i class="direct-dot" aria-hidden="true"></i>Direct</span></div></div>
           <div class="spark-wrap">
             <svg class="spark" viewBox="0 0 300 120" preserveAspectRatio="none" role="img" tabindex="0" data-points="${points.join(',')}" data-times="${times.join(',')}" aria-label="Sample throughput chart. Hover or use arrow keys to read values."><polyline points="${sparkPoints}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
@@ -351,7 +374,7 @@ function consoleHomePage(): string {
         </div>
       </div>
     </div>
-    <div class="grid g-2">
+    <div class="grid g-2 nord-lower">
       <section class="card"><div class="card-h"><h2>Top routed sites</h2><a class="btn sm" href="#profiles">Manage →</a></div>
         <ul class="list">${siteRowsMarkup}</ul>
         <div class="console-foot"><span>${live ? 'ENGINE ROUTES · FROM ROUTER.JSON' : 'LOCAL PROFILE · SELECTIVE ROUTING'}</span></div></section>
@@ -429,34 +452,268 @@ async function consoleRouteAdd(): Promise<void> {
 }
 
 function homeConnectionControls(): string {
+ return connectionControls(connectionProviders(),selectedServerProvider,busy,livePayload?.up===true);
+}
+function connectionProviders(): Provider[] {
  const routes=engineConfig?.routes??[];
  const ids=new Set(routes.flatMap(r=>typeof r.provider==='string'?[r.provider]:[]));
  const defaultProvider=engineConfig?.routing?.default_provider;
  if(typeof defaultProvider==='string') ids.add(defaultProvider);
  const providers=snapshot.providers.filter(p=>ids.has(p.id));
- if(!providers.some(p=>p.id===selectedServerProvider)) selectedServerProvider=providers.find(p=>p.capabilities?.serverSelection)?.id??providers[0]?.id??'';
- return connectionControls(providers,selectedServerProvider,busy,livePayload?.up===true);
+ if(!providers.some(p=>p.id===selectedServerProvider)) selectedServerProvider=providers.find(p=>p.capabilities?.countrySelection)?.id??providers[0]?.id??'';
+ return providers;
 }
-function updateServerInventory(): void {
- const provider=snapshot.providers.find(p=>p.id===selectedServerProvider);
- if(!provider)return;
- document.querySelector('#server-inventory')!.innerHTML=serverInventory(provider,document.querySelector<HTMLInputElement>('#server-search')!.value);
-}
-async function chooseServer(server: string, switchNow=false): Promise<void>{
- if(busy)return;
- busy=true;render();
- try{
-  installDashboardState(await saveServerPreference(selectedServerProvider,server));
-  if(switchNow){
-   await switchDashboardServer(selectedServerProvider,server);
-   await refreshStatus({silent:true});
+async function refreshExitMap(): Promise<void> {
+  if (!isTauri() && !livePreview) return;
+  try {
+    exitMap = await getExitMap();
+    exitMapError = null;
+  } catch (error) {
+    exitMapError = error instanceof Error ? error.message : 'Could not read installed exit countries';
   }
-  const message=switchNow?'Server switch completed.':'Preference saved. Current connection unchanged.';
-  announce(message);document.querySelector('#server-dialog-feedback')!.textContent=message;
- }catch(error){
-  const message=error instanceof Error?error.message:'Could not select server';
-  announce(message);document.querySelector('#server-dialog-feedback')!.textContent=message;
- }finally{busy=false;render();if(serverDialog.open)updateServerInventory();}
+  if (page === 'Home') render();
+}
+
+async function chooseCountry(country: string): Promise<void> {
+  if (busy) return;
+  busy = true;
+  render();
+  try {
+    if (isTauri() || livePreview) {
+      const next = await setProviderCountry(selectedServerProvider, country || null);
+      installDashboardState(next, false);
+      // set_provider_country already updated DashboardState (including exitMap)
+      // and refreshed LiveStatus if it rotated; avoid redundant CLI spawns.
+      await Promise.allSettled([
+        isTauri()
+          ? getLiveStatus({ force: false }).then(live => applyLive(live))
+          : Promise.resolve(),
+        next.exitMap ? Promise.resolve() : refreshExitMap(),
+      ]);
+    } else {
+      const provider = snapshot.providers.find(item => item.id === selectedServerProvider);
+      if (provider) provider.preferredCountry = country || null;
+      controller.setPreviewCountry(selectedServerProvider, country || null);
+      snapshot = controller.snapshot();
+      await refreshStatus({ silent: true });
+    }
+    announce(country ? `Country set to ${countryName(country)}` : 'Country set to Fastest · any country');
+  } catch (error) {
+    announce(error instanceof Error ? error.message : 'Could not select country');
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+const mainRegionNames: Intl.DisplayNames | null = (() => {
+  try { return new Intl.DisplayNames(['en'], { type: 'region' }); }
+  catch { return null; }
+})();
+const mainRegionCache = new Map<string, string>();
+
+function countryName(code: string): string {
+  const cached = mainRegionCache.get(code);
+  if (cached !== undefined) return cached;
+  let resolved = code;
+  try { resolved = mainRegionNames?.of(code) ?? code; }
+  catch { resolved = code; }
+  mainRegionCache.set(code, resolved);
+  return resolved;
+}
+
+/**
+ * Overview country control: one dominant subject (flag + country) with the
+ * connection power ring and a compact country picker beneath, after the
+ * Mullvad / Proton VPN desktop pattern. No extra cards.
+ */
+function consoleCountryHero(): string {
+  const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
+  if (selectable.length && !selectable.some(provider => provider.id === selectedServerProvider)) {
+    selectedServerProvider = selectable[0].id;
+  }
+  const chosen = selectable.find(provider => provider.id === selectedServerProvider) ?? selectable[0];
+  const pin = chosen?.preferredCountry ?? null;
+  const activeCountry = chosen?.serverCountries?.[chosen.server] ?? null;
+  const shownCountry = pin || activeCountry;
+  const connected = previewState === 'connected';
+  const action = connected ? 'disconnect' : 'connect';
+  const actionLabel = connected ? 'Disconnect' : 'Connect';
+  const flag = shownCountry ? flagImage(shownCountry) : globeIcon();
+  const name = shownCountry ? countryName(shownCountry) : 'Fastest';
+  const inventory = countryInventory({providers: snapshot.providers, exitMap});
+  const totalCountries = inventory.length;
+  const subtitle = !chosen ? 'No WireGuard provider with installed exits'
+    : `${esc(chosen.name)} · ${chosen.servers.length} configs · ${totalCountries} countries`;
+  const statusText = engineActionLabel || (connected ? 'Connected' : 'Not connected');
+  const serverLine = chosen
+    ? (pin ? `Pinned · ${countryName(pin)} · ${chosen.server || 'Unknown exit'}` : 'Picks the healthiest exit')
+    : 'No installed exits';
+  return `<div class="nord-hero-head">
+      <div class="nord-place">
+        <span class="hero-flag nord-flag-lg" aria-hidden="true">${flag}</span>
+        <div class="nord-place-copy">
+          <span class="nord-conn-line"><span class="nord-dot ${connected ? 'is-on' : ''}" aria-hidden="true"></span>${esc(statusText)}</span>
+          <h1 class="hero-country-name">${esc(name)}</h1>
+          <p class="hero-country-sub">${esc(serverLine)}</p>
+        </div>
+      </div>
+      <button type="button" class="power" data-action="${action}" aria-label="${actionLabel}" aria-pressed="${connected}" ${busy ? 'disabled' : ''}>
+        <svg viewBox="0 0 156 156" aria-hidden="true"><circle class="track" cx="78" cy="78" r="74"/><circle class="arc" cx="78" cy="78" r="74"/></svg>
+        <span class="node"><svg class="power-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg></span>
+      </button>
+    </div>
+    ${heroActionError()}
+    <p class="nord-provider-line">${subtitle}</p>
+    ${chosen ? nordLocationsList({providers: snapshot.providers, selectedProviderId: chosen.id, exitMap, busy}) : '<p class="console-row-note">No WireGuard provider with installed exits is configured yet.</p>'}`;
+}
+
+/** Vertical stretch so the cropped map (340x211) has NordVPN-like proportions. */
+const MAP_Y_SCALE = 1.6;
+/** Crop the world map to the inhabited landmass (x 5..345, y 0..132) so
+ *  empty ocean does not surround the map. Pin percentages use the same crop. */
+const MAP_VIEW_X = 5;
+const MAP_VIEW_Y = 0;
+const MAP_VIEW_W = 340;
+const MAP_VIEW_H = 132 * MAP_Y_SCALE;
+
+/** Nearby pins within this many viewBox units group into one cluster bubble. */
+const MAP_CLUSTER_DISTANCE = 15;
+
+interface MapPin { codes: string[]; count: number; x: number; y: number; }
+
+/** Group country pins that would otherwise overlap on the small world map. */
+function clusterMapPins(points: Array<{code: string; count: number; x: number; y: number}>): MapPin[] {
+  const clusters: Array<{items: typeof points; count: number; x: number; y: number}> = [];
+  for (const item of [...points].sort((a, b) => b.count - a.count || a.code.localeCompare(b.code))) {
+    let merged = false;
+    for (const cluster of clusters) {
+      if (Math.hypot(cluster.x - item.x, cluster.y - item.y) <= MAP_CLUSTER_DISTANCE) {
+        cluster.items.push(item);
+        cluster.count += item.count;
+        cluster.x = cluster.items.reduce((sum, entry) => sum + entry.x * entry.count, 0) / cluster.count;
+        cluster.y = cluster.items.reduce((sum, entry) => sum + entry.y * entry.count, 0) / cluster.count;
+        merged = true;
+        break;
+      }
+    }
+    if (!merged) clusters.push({items: [item], count: item.count, x: item.x, y: item.y});
+  }
+  return clusters.map(cluster => ({codes: cluster.items.map(item => item.code), count: cluster.count, x: cluster.x, y: cluster.y}));
+}
+
+/** World map of installed exits: tinted countries, clickable glowing dots, no numbers. */
+function consoleWorldMap(): string {
+  const inventory = countryInventory({providers: snapshot.providers, exitMap});
+  const byCode = new Map(inventory.map(item => [item.code, item]));
+  const exitCoords = new Map((exitMap?.countries ?? []).map(item => [item.code, [item.lon, item.lat] as [number, number]]));
+  const selectedCode = snapshot.providers.find(p => p.capabilities?.countrySelection)?.preferredCountry ?? '';
+  const paths = Object.entries(WORLD_PATHS).map(([code, d]) => {
+    const item = byCode.get(code);
+    const classes = ['world-country', item ? 'has-exits' : '', code === selectedCode ? 'is-pinned' : ''].filter(Boolean).join(' ');
+    const title = item ? `<title>${esc(countryName(code))} · ${item.count} installed config${item.count === 1 ? '' : 's'}</title>` : '';
+    return `<path class="${classes}" ${item ? `data-map-country="${code}"` : ''} d="${d}">${title}</path>`;
+  }).join('');
+
+  const points: Array<{code: string; count: number; x: number; y: number}> = [];
+  for (const item of inventory) {
+    let x: number | null = null;
+    let y: number | null = null;
+    const coords = exitCoords.get(item.code);
+    if (coords) { x = coords[0] + 180; y = 83 - coords[1]; }
+    else if (WORLD_PATHS[item.code]) {
+      const nums = (WORLD_PATHS[item.code].match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+      let sx = 0, sy = 0, n = 0;
+      for (let i = 0; i + 1 < nums.length; i += 2) { sx += nums[i]; sy += nums[i + 1]; n++; }
+      if (n) { x = sx / n; y = sy / n; }
+    } else if (item.code === 'SG') { x = 103.8 + 180; y = 83 - 1.35; }
+    if (x !== null && y !== null) points.push({code: item.code, count: item.count, x, y});
+  }
+
+  const pins = clusterMapPins(points).map(pin => {
+    const left = ((pin.x - MAP_VIEW_X) / MAP_VIEW_W) * 100;
+    const top = ((pin.y * MAP_Y_SCALE - MAP_VIEW_Y) / MAP_VIEW_H) * 100;
+    const selected = pin.codes.includes(selectedCode);
+    if (pin.codes.length === 1) {
+      const code = pin.codes[0];
+      const label = `${countryName(code)}, ${pin.count} installed config${pin.count === 1 ? '' : 's'}`;
+      return `<button type="button" class="map-pin ${selected ? 'is-selected' : ''}" style="left:${left.toFixed(2)}%;top:${top.toFixed(2)}%" data-action="pick-country" data-country="${esc(code)}" aria-label="${esc(label)}" data-tooltip="${esc(countryName(code))}"><span class="map-pin-dot" aria-hidden="true"></span></button>`;
+    }
+    const key = pin.codes.join(',');
+    const open = mapClusterOpen === key;
+    const names = pin.codes.map(code => `${countryName(code)} (${byCode.get(code)?.count ?? 0})`).join(', ');
+    const label = `${pin.codes.length} nearby countries, ${pin.count} installed configs: ${names}`;
+    return `<button type="button" class="map-pin is-cluster ${selected ? 'is-selected' : ''}" style="left:${left.toFixed(2)}%;top:${top.toFixed(2)}%" data-action="toggle-map-cluster" data-cluster="${esc(key)}" aria-expanded="${open}" aria-label="${esc(label)}" data-tooltip="${pin.codes.length} countries · ${pin.count} configs"><span class="map-pin-dot" aria-hidden="true"></span></button>`;
+  }).join('');
+
+  const openPin = mapClusterOpen ? clusterMapPins(points).find(pin => pin.codes.length > 1 && pin.codes.join(',') === mapClusterOpen) : undefined;
+  const clusterMenu = openPin ? `<div class="map-cluster-menu" role="menu" aria-label="Countries in this cluster" style="left:${Math.min(84, Math.max(16, ((openPin.x - MAP_VIEW_X) / MAP_VIEW_W) * 100)).toFixed(2)}%;top:${((openPin.y * MAP_Y_SCALE - MAP_VIEW_Y) / MAP_VIEW_H * 100).toFixed(2)}%">
+    ${openPin.codes.map(code => {
+      const item = byCode.get(code);
+      return `<button type="button" class="map-cluster-item" role="menuitem" data-action="pick-country" data-country="${esc(code)}" aria-pressed="${code === selectedCode}">${flagImage(code)}<span class="map-cluster-name">${esc(countryName(code))}</span><span class="map-cluster-count">${item?.count ?? 0}</span></button>`;
+    }).join('')}
+  </div>` : '';
+
+  const summary = inventory.length
+    ? `${inventory.length} countries · ${inventory.reduce((sum, item) => sum + item.count, 0)} installed configs`
+    : 'No installed exits yet';
+  return `<section class="card nord-map-card" aria-label="World map">
+    <div class="card-h"><h2>World map</h2><span class="nord-map-summary">${esc(summary)}</span></div>
+    <div class="nord-map-wrap">
+      <svg class="world-map" viewBox="${MAP_VIEW_X} ${MAP_VIEW_Y} ${MAP_VIEW_W} ${MAP_VIEW_H.toFixed(1)}" aria-hidden="true" focusable="false" preserveAspectRatio="xMidYMid meet">
+        <g class="world-land" transform="scale(1 ${MAP_Y_SCALE})">${paths}</g>
+      </svg>
+      <div class="map-pins" role="group" aria-label="Installed exit locations">${pins}</div>
+      ${clusterMenu}
+    </div>
+  </section>`;
+}
+
+/**
+ * Default Home country selector: a single locations pane scoped to a WireGuard
+ * provider, with a dominant current-country summary and an always-visible list.
+ */
+function homeCountryProviderId(): string {
+  const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
+  if (!selectable.length) return '';
+  if (selectable.some(provider => provider.id === selectedServerProvider)) return selectedServerProvider;
+  const activeProviderId = snapshot.profiles.find(profile => profile.id === snapshot.activeProfileId)?.providerId;
+  const preferred = selectable.find(provider => provider.id === activeProviderId) ?? selectable[0];
+  selectedServerProvider = preferred.id;
+  return preferred.id;
+}
+
+function homeCountryExitLabel(): string | null {
+  const providerId = homeCountryProviderId();
+  const chosen = snapshot.providers.find(provider => provider.id === providerId);
+  if (!chosen) return null;
+  const pin = chosen.preferredCountry ?? '';
+  if (pin) return countryName(pin);
+  return null;
+}
+
+function homeCountrySelector(): string {
+  const providerId = homeCountryProviderId();
+  const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
+  const chosen = selectable.find(provider => provider.id === providerId);
+  if (!chosen) return '';
+  const pin = chosen.preferredCountry ?? '';
+  const activeCountry = chosen.serverCountries?.[chosen.server] ?? '';
+  const shown = pin || activeCountry;
+  const flag = shown ? flagImage(shown) : globeIcon();
+  const name = shown ? countryName(shown) : 'Fastest';
+  const summary = pin ? `Pinned to ${name}` : previewState === 'connected' ? `Active exit: ${name}` : 'Fastest · any installed country';
+  const providerPicker = selectable.length > 1
+    ? `<label class="country-provider-label" for="home-country-provider">Provider</label><select id="home-country-provider" class="country-provider-select" ${busy ? 'disabled' : ''}>${selectable.map(provider => `<option value="${esc(provider.id)}" ${provider.id === chosen.id ? 'selected' : ''}>${esc(provider.name)}</option>`).join('')}</select>`
+    : `<span class="country-provider-static">${esc(chosen.name)}</span>`;
+  return `<section class="country-panel" aria-label="Choose an exit country">
+    <div class="country-current">
+      <span class="country-current-flag" aria-hidden="true">${flag}</span>
+      <div class="country-current-copy"><h2 class="country-current-name">${esc(name)}</h2><p class="country-current-sub">${summary} · ${pin ? esc(chosen.server || 'Unknown') : 'use any installed country'}</p></div>
+    </div>
+    <div class="country-pane-head"><h3 class="country-locations-title">Locations</h3>${providerPicker}</div>
+    ${countryList(chosen, busy)}
+  </section>`;
 }
 
 /** Desktop Home reports only values read from the engine configuration. */
@@ -492,17 +749,16 @@ function liveHomePage(): string {
   const configNote = hasCurrentConfig
     ? ''
     : `<p class="muted">${engineConfigUnavailable ? 'Could not read the current engine configuration. Preset and route values are unknown.' : 'Checking the current engine configuration. Preset and route values are unknown.'}</p>`;
-  const action = previewState === 'connected' ? button('Disconnect', 'disconnect', 'danger') : previewState === 'disconnected' ? button('Connect', 'connect', 'primary') : previewState === 'failed' || previewState === 'stale' ? button('Refresh status', 'refresh', 'primary') : button('Reconnect', 'reconnect', 'primary');
+  const action = previewState === 'connected' ? button('Disconnect', 'disconnect', 'quiet home-connect-btn') : previewState === 'disconnected' ? button('Connect', 'connect', 'primary home-connect-btn') : previewState === 'failed' || previewState === 'stale' ? button('Refresh status', 'refresh', 'primary home-connect-btn') : button('Reconnect', 'reconnect', 'primary home-connect-btn');
   return `<section class="page-section home-page" data-state="${previewState}">
-    <div class="connection-hero">
-      <div class="connection-emblem" aria-hidden="true"><img src="/gremlin-cat-goblin-cat.gif" alt="" width="88" height="88" decoding="async"></div>
-      <h1 tabindex="-1">${title}</h1>
+    <div class="connection-hero home-hero-card">
+      <div class="connection-emblem" aria-hidden="true">${homeShieldSvg}</div>
+      <div class="hero-status-line"><span class="status-dot" aria-hidden="true"></span><h1 tabindex="-1">${title}</h1></div>
       <p class="lead">${description}</p>
-      <p class="badge" id="live-vpn-mode" aria-label="Live VPN mode">${esc(modeLabel())}</p>
-      ${vpnModeControl()}
+      <div class="hero-mode-row"><p class="badge" id="live-vpn-mode" aria-label="Live VPN mode">${esc(modeLabel())}</p>${vpnModeControl()}</div>
       <div class="hero-actions">${action}</div>
       ${heroActionError()}
-      ${dashboardStateReady && snapshot.profiles.length ? `<div class="mode-selector" data-profile-picker><span id="home-profile-label">Profile</span><span class="select-wrap custom-select"><button type="button" role="combobox" class="select-trigger" id="home-profile" data-profile-trigger aria-labelledby="home-profile-label" aria-haspopup="listbox" aria-expanded="false" aria-controls="home-profile-options"><span class="select-value">${esc(activeProfile().name)}</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" id="home-profile-options" role="listbox" aria-labelledby="home-profile-label" hidden>${profileMenuOptions(snapshot.activeProfileId)}</div></span></div>` : ''}
+      ${dashboardStateReady && snapshot.profiles.length ? homeProfileControl('Profile') : ''}
 
       <p class="connection-status" aria-label="Live engine configuration"><span>Preset: <strong id="active-preset">${esc(preset)}</strong> · Providers: ${providerSummary} · Routes: ${esc(routeSummary)} · Latency: ${esc(latency)}</span><a class="text-link" href="#profiles">Manage routes <span aria-hidden="true">↗</span></a></p>
       <p class="connection-status" id="home-network-status"><span>Wi-Fi auto-switch: <strong>${networkState ? networkState.auto ? 'On' : 'Off' : 'Unknown'}</strong> · Network-loss protection: <strong>${networkState ? networkState.disconnect_on_loss !== false ? 'On' : 'Off' : 'Unknown'}</strong></span><a class="text-link" href="#connectivity">Network settings <span aria-hidden="true">↗</span></a></p>
@@ -512,6 +768,7 @@ function liveHomePage(): string {
         <details class="home-route-details"><summary>Current routing</summary>${configNote}<ul class="route-list" id="home-engine-routes">${routeRows || (hasCurrentConfig ? '<li class="muted">No routes configured.</li>' : '')}</ul></details>
       </details>
     </div>
+    <div class="home-country-slot">${homeCountrySelector()}</div>
   </section>`;
 }
 
@@ -783,10 +1040,10 @@ function settingsPage(): string {
 }
 
 function appearancePage(): string {
-  const layoutPresets = (['console', 'sidebar', 'vertical', 'horizontal'] as LayoutPreset[]).map(item => {
+  const layoutPresets = (['compact', 'console', 'sidebar', 'vertical', 'horizontal'] as LayoutPreset[]).map(item => {
     const selected = snapshot.theme.layout === item;
-    const name = item === 'console' ? 'Console' : item === 'sidebar' ? 'Sidebar' : item === 'vertical' ? 'Vertical' : 'Horizontal';
-    const note = item === 'console' ? 'Signal Console: instrument-style status, routes, and activity.' : item === 'sidebar' ? 'Persistent side navigation with a focused overview.' : item === 'vertical' ? 'Stacked controls for a narrow window.' : 'Side-by-side controls for a wide window.';
+    const name = item === 'compact' ? 'Compact' : item === 'console' ? 'Console' : item === 'sidebar' ? 'Sidebar' : item === 'vertical' ? 'Vertical' : 'Horizontal';
+    const note = item === 'compact' ? 'Just the country selector and Connect button. Expand for the full app.' : item === 'console' ? 'Signal Console: instrument-style status, routes, and activity.' : item === 'sidebar' ? 'Persistent side navigation with a focused overview.' : item === 'vertical' ? 'Stacked controls for a narrow window.' : 'Side-by-side controls for a wide window.';
     return `<button type='button' class='layout-preset ${selected ? 'selected' : ''}' data-action='theme-layout' data-layout='${item}' aria-pressed='${selected}'><strong>${name}</strong><small>${note}</small></button>`;
   }).join('');
   const schemeOptions = (['system', 'light', 'dark'] as Scheme[]).map(item => `<option value='${item}' ${snapshot.theme.scheme === item ? 'selected' : ''}>${item[0].toUpperCase() + item.slice(1)}</option>`).join('');
@@ -810,13 +1067,24 @@ function render(options?: { background?: boolean }): void {
   app.dataset.state = previewState;
   app.dataset.page = page.toLowerCase();
   if (!isTauri() && lastTrayState !== previewState) { lastTrayState = previewState; setTrayStatus(previewState); }
-  const consoleLayout = snapshot.theme.layout === 'console';
+  const consoleLayout = snapshot.theme.layout === 'console' || snapshot.theme.layout === 'compact';
   document.querySelector('#page-label')!.textContent = page;
   document.querySelector('#view-breadcrumb')!.textContent = page === 'Home' ? 'Overview' : 'Proxy Router';
   document.querySelector('#view-title')!.textContent = page;
   document.querySelector('#crumb-page')!.textContent = consoleLayout ? consoleNavLabel(page) : page === 'Home' ? 'Overview' : page;
   document.title = `${page} — Proxy router`;
   document.querySelector('#rail-status')!.textContent = busy ? 'Saving…' : previewState === 'failed' ? 'Controller unavailable' : `${previewState[0].toUpperCase()}${previewState.slice(1)}`;
+  menu.setAttribute('aria-expanded', 'false');
+  const expandBtn = document.querySelector<HTMLButtonElement>('#expand-app');
+  if (expandBtn) {
+    expandBtn.hidden = snapshot.theme.layout !== 'compact';
+    if (!expandBtn.firstElementChild) expandBtn.innerHTML = expandIcon;
+  }
+  const collapseBtn = document.querySelector<HTMLButtonElement>('#collapse-app');
+  if (collapseBtn) {
+    collapseBtn.hidden = snapshot.theme.layout !== 'console';
+    if (!collapseBtn.firstElementChild) collapseBtn.innerHTML = collapseIcon;
+  }
   const nav = document.querySelector<HTMLElement>('#nav')!;
   nav.querySelectorAll<HTMLAnchorElement>('a').forEach(link => {
     const current = link.hash === `#${page.toLowerCase()}`;
@@ -855,11 +1123,28 @@ function render(options?: { background?: boolean }): void {
       const openDetails = Array.from(main.querySelectorAll('details')).map(item => item.open);
       const homeMoreOpen = main.querySelector<HTMLDetailsElement>('.home-more-details')?.open ?? false;
       const homeRoutesOpen = main.querySelector<HTMLDetailsElement>('.home-route-details')?.open ?? false;
-      const prevArcStroke = snapshot.theme.layout === 'console'
+      const countryListScroll = main.querySelector<HTMLElement>('.nord-country-list, .country-list')?.scrollTop ?? 0;
+      const searchValue = main.querySelector<HTMLInputElement>('[data-country-search]')?.value ?? '';
+      const activeInside = document.activeElement instanceof HTMLElement && main.contains(document.activeElement)
+        ? document.activeElement : null;
+      if (activeInside?.id) pickerFocusSelector = `#${CSS.escape(activeInside.id)}`;
+      else if (activeInside?.dataset.action) {
+        pickerFocusSelector = `[data-action="${CSS.escape(activeInside.dataset.action)}"]`
+          + (activeInside.dataset.country !== undefined ? `[data-country="${CSS.escape(activeInside.dataset.country)}"]` : '');
+      }
+      const prevArcStroke = consoleLayout
         ? (main.querySelector('.power .arc') ? getComputedStyle(main.querySelector('.power .arc')!).stroke : null)
         : null;
       main.innerHTML = markup;
       renderedPageMarkup = markup;
+      // Keep the country list scroll, search text, page scroll and picker
+      // focus stable across re-renders so picking a location does not bounce.
+      const nextList = main.querySelector<HTMLElement>('.nord-country-list, .country-list');
+      if (nextList && countryListScroll) nextList.scrollTop = countryListScroll;
+      const nextSearch = main.querySelector<HTMLInputElement>('[data-country-search]');
+      if (nextSearch && searchValue) { nextSearch.value = searchValue; applyCountryFilter(nextSearch); }
+      main.scrollTop = scrollTop;
+      main.scrollLeft = scrollLeft;
       // render() replaces #main wholesale, so CSS transitions on the power ring
       // never interpolate. Replay the stroke change on the fresh node via WAAPI.
       if (prevArcStroke && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -873,11 +1158,11 @@ function render(options?: { background?: boolean }): void {
       if (homeMore) homeMore.open = homeMoreOpen;
       const homeRoutes = main.querySelector<HTMLDetailsElement>('.home-route-details');
       if (homeRoutes) homeRoutes.open = homeRoutesOpen;
-      if (headingFocused) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+      const focusTarget = pickerFocusSelector ? main.querySelector<HTMLElement>(pickerFocusSelector) : null;
+      if (focusTarget && !focusTarget.matches(':disabled')) focusTarget.focus({ preventScroll: true });
+      else if (headingFocused) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
       if (options?.background) {
         main.querySelectorAll('details').forEach((item, index) => { item.open = openDetails[index] ?? false; });
-        main.scrollTop = scrollTop;
-        main.scrollLeft = scrollLeft;
       }
     }
   }
@@ -886,7 +1171,7 @@ function render(options?: { background?: boolean }): void {
   polishDashboard({page, desktop:isTauri(), snapshot, config:engineConfig, configUnavailable:engineConfigUnavailable, status:livePayload});
   syncWebSelects(app);
   applyTheme();
-  if (snapshot.theme.layout === 'console') hydrateConsoleLogos(main, isTauri());
+  if (consoleLayout) hydrateConsoleLogos(main, isTauri());
 }
 
 function resetMainScroll(): void {
@@ -936,7 +1221,7 @@ async function refreshStatusOnce(options?: { silent?: boolean; poll?: boolean })
         const age = typeof cached.age_ms === 'number' ? cached.age_ms : Number.POSITIVE_INFINITY;
         const fresh = age < LIVE_STALE_MS;
         if (fresh && Date.now() - engineConfigCheckedAt >= ENGINE_CONFIG_REFRESH_MS) {
-          await refreshEngineConfig();
+          await refreshEngineConfig({ poll: true });
           if (generation !== requestGeneration) return;
         }
         render({ background: options?.poll });
@@ -958,28 +1243,51 @@ async function refreshStatusOnce(options?: { silent?: boolean; poll?: boolean })
       previewState = 'failed';
     }
     if (!options?.poll) await refreshEngineData();
-    else if (Date.now() - engineConfigCheckedAt >= ENGINE_CONFIG_REFRESH_MS) await refreshEngineConfig();
+    else if (Date.now() - engineConfigCheckedAt >= ENGINE_CONFIG_REFRESH_MS) await refreshEngineConfig({ poll: true });
   }
   render({ background: options?.poll });
   if (!options?.poll || previousState !== previewState) announce(copy[previewState][0]);
 }
 
+let networkCheckedAt = 0;
+const NETWORK_BACKGROUND_REFRESH_MS = 60000;
+
 /** Poll the engine config periodically so outside preset changes stay visible. */
-async function refreshEngineConfig(): Promise<void> {
+async function refreshEngineConfig(options?: { poll?: boolean; skipDashboardState?: boolean }): Promise<void> {
   engineConfigCheckedAt = Date.now();
-  try { engineConfig = await getConfig(); engineConfigUnavailable = false; }
-  catch { engineConfigUnavailable = true; }
-  try { installDashboardState(await getDashboardState(),false); }
-  catch { /* Preserve the current profile inventory if discovery is unavailable. */ }
-  try { networkState = (await getNetwork()).presets; } catch { /* Keep the last readable network state. */ }
+  const needNetwork = !options?.poll
+    || page === 'Home'
+    || page === 'Connectivity'
+    || page === 'Settings'
+    || networkState === null
+    || Date.now() - networkCheckedAt >= NETWORK_BACKGROUND_REFRESH_MS;
+  await Promise.allSettled([
+    getConfig()
+      .then(cfg => { engineConfig = cfg; engineConfigUnavailable = false; })
+      .catch(() => { engineConfigUnavailable = true; }),
+    options?.skipDashboardState
+      ? Promise.resolve()
+      : getDashboardState()
+        .then(next => { installDashboardState(next, false); })
+        .catch(() => { /* Preserve the current profile inventory if discovery is unavailable. */ }),
+    needNetwork
+      ? getNetwork()
+        .then(net => { networkState = net.presets; networkCheckedAt = Date.now(); })
+        .catch(() => { /* Keep the last readable network state. */ })
+      : Promise.resolve(),
+  ]);
 }
 
 /** Refresh the engine's config + network detection after dashboard actions. */
-async function refreshEngineData(): Promise<void> {
-  await refreshEngineConfig();
-  try { routingState = await getRouting(); } catch { /* keep the last good read */ }
+async function refreshEngineData(options?: { skipDashboardState?: boolean }): Promise<void> {
+  await Promise.allSettled([
+    refreshEngineConfig(options),
+    getRouting()
+      .then(next => { routingState = next; })
+      .catch(() => { /* keep the last good read */ }),
+  ]);
 }
-function navigate(focus: boolean): void { const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); }
+function navigate(focus: boolean): void { pickerFocusSelector = ''; mapClusterOpen = ''; const name = location.hash.slice(1).toLowerCase(); if (name === 'routing') { history.replaceState(null, '', '#profiles'); page = 'Profiles'; } else if (name === 'about') { history.replaceState(null, '', '#settings'); page = 'Settings'; } else page = pages.find(item => item.toLowerCase() === name) ?? 'Home'; menu.setAttribute('aria-expanded', 'false'); render(); resetMainScroll(); if (focus) main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }); if (page === 'Home' && (isTauri() || livePreview) && !exitMap) void refreshExitMap(); if ((page === 'Connectivity' || page === 'Settings') && isTauri() && Date.now() - networkCheckedAt >= ENGINE_CONFIG_REFRESH_MS) void getNetwork().then(net => { networkState = net.presets; networkCheckedAt = Date.now(); render({ background: true }); }).catch(() => {}); }
 function formInput(form: HTMLFormElement, name: string): string { return (new FormData(form).get(name) as string | null ?? '').trim(); }
 function readProfileDraft(form: HTMLFormElement): Omit<Profile, 'id' | 'updatedAt'> {
   if (form.hasAttribute('data-route-rules')) {
@@ -1139,6 +1447,21 @@ app.addEventListener('click', event => {
     return;
   }
   closeProfileMenus();
+  if (mapClusterOpen && !element.closest('.map-cluster-menu, [data-action="toggle-map-cluster"]')) {
+    mapClusterOpen = '';
+    if (!element.closest('[data-action]')) { render(); return; }
+  }
+  const mapCountry = element.closest<Element>('[data-map-country]');
+  if (mapCountry && !element.closest('[data-action]')) {
+    const code = mapCountry.getAttribute('data-map-country') ?? '';
+    const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
+    const hasExits = selectable.some(provider => Object.values(provider.serverCountries ?? {}).includes(code));
+    if (code && hasExits) {
+      if (selectable.length && !selectable.some(provider => provider.id === selectedServerProvider)) selectedServerProvider = selectable[0].id;
+      void chooseCountry(code);
+      return;
+    }
+  }
   const target = element.closest<HTMLElement>('[data-action]'); if (!target) return;
   const action = target.dataset.action; const profileId = target.dataset.profile;
   if (action === 'connect' || action === 'disconnect' || action === 'reconnect' || action === 'vpn-on' || action === 'vpn-off') {
@@ -1178,7 +1501,50 @@ app.addEventListener('click', event => {
       await perform(() => action === 'connect' ? controller.connect() : action === 'disconnect' ? controller.disconnect() : controller.reconnect());
     })().catch(error => { busy = false; engineActionLabel = ''; render(); announce(String(error)); });
   }
+  else if (action === 'expand-app' || action === 'collapse-app') {
+    const next = action === 'expand-app' ? 'console' : 'compact';
+    menu.setAttribute('aria-expanded', 'false');
+    void perform(() => controller.updateTheme({ layout: next }));
+    announce(next === 'console' ? 'Full app opened' : 'Compact view restored');
+  }
+  else if (action === 'toggle-map-cluster') {
+    const key = target.dataset.cluster ?? '';
+    mapClusterOpen = mapClusterOpen === key ? '' : key;
+    render();
+  }
+  else if (action === 'pick-country') {
+    mapClusterOpen = '';
+    const selectable = snapshot.providers.filter(provider => provider.capabilities?.countrySelection);
+    if (selectable.length && !selectable.some(provider => provider.id === selectedServerProvider)) {
+      selectedServerProvider = selectable[0].id;
+    }
+    void chooseCountry(target.dataset.country ?? '');
+  }
   else if (action === 'refresh') void refreshStatus();
+  else if (action === 'refresh-countries') {
+    if (busy) return;
+    busy = true;
+    render();
+    void (async () => {
+      try {
+        if (isTauri() || livePreview) {
+          await resolveExitCountries();
+          const refreshed = await getDashboardState();
+          installDashboardState(refreshed, false);
+          if (!refreshed.exitMap) {
+            exitMap = await getExitMap();
+            exitMapError = null;
+          }
+        }
+        announce('Countries refreshed');
+      } catch (error) {
+        announce(error instanceof Error ? error.message : 'Could not refresh countries');
+      } finally {
+        busy = false;
+        render();
+      }
+    })();
+  }
   else if (action === 'new-profile') { profileReturnFocus = { action: 'new-profile' }; editingProfileId = 'new'; pendingProviderId = undefined; profileDraft = undefined; addingProviderFromProfile = false; render(); }
   else if (action === 'cancel-profile') { editingProfileId = undefined; pendingProviderId = undefined; profileDraft = undefined; addingProviderFromProfile = false; render(); }
   else if (action === 'new-provider') { providerReturnFocusContext = 'providers'; editingProviderId = undefined; selectedProviderPath = undefined; addingProvider = true; render(); }
@@ -1234,12 +1600,6 @@ app.addEventListener('click', event => {
     if (isTauri()) void chooseDashboardProvider(target.dataset.provider);
     else void perform(() => controller.setProvider(target.dataset.provider!));
   }
-  else if (action === 'manage-servers') {
-    serverDialogOpener=target;document.querySelector<HTMLInputElement>('#server-search')!.value='';updateServerInventory();serverDialog.showModal();document.querySelector<HTMLInputElement>('#server-search')!.focus();
-  }
-  else if (action === 'close-servers') serverDialog.close();
-  else if (action === 'prefer-server' && target.dataset.server) void chooseServer(target.dataset.server);
-  else if (action === 'switch-server') void chooseServer(document.querySelector<HTMLSelectElement>('#preferred-server')!.value,true);
   else if (action === 'refresh-health') void perform(() => controller.refreshHealth());
   else if (action === 'network-check' || action === 'network-reconnect' || action === 'network-disconnect') void networkAction(action);
   else if (action === 'network-auto') void networkAuto(target.dataset.networkState === 'on');
@@ -1406,8 +1766,8 @@ app.addEventListener('change', event => {
     const exitNode = app.querySelector<HTMLInputElement>('[name="tailscaleExitNode"]');
     if (exitNode) exitNode.required = kind === 'tailscale';
   }
-  else if (target.id==='server-provider') {selectedServerProvider=target.value;render();}
-  else if (target.id==='preferred-server') void chooseServer(target.value);
+  else if (target.id==='server-provider' || target.id==='home-country-provider') {selectedServerProvider=target.value;render();}
+  else if (target.id==='preferred-country') void chooseCountry(target.value);
   else if (target.dataset.serverProvider) void perform(() => controller.setServer(target.dataset.serverProvider!, target.value));
   else if (target.hasAttribute('data-theme-scheme')) void perform(() => controller.updateTheme({ scheme: target.value as Scheme }));
   else if (target.hasAttribute('data-theme-accent')) void perform(() => controller.updateTheme({ accent: target.value as Accent }));
@@ -1421,6 +1781,21 @@ app.addEventListener('change', event => {
   else if (target.hasAttribute('data-theme-density')) void perform(() => controller.updateTheme({ density: target.value as Density }));
   else if (target.hasAttribute('data-theme-contrast')) void perform(() => controller.updateTheme({ contrast: target.value as 'standard' | 'high' }));
 });
+
+/** Filter the visible country rows by country name, code or server name. */
+function applyCountryFilter(input: HTMLInputElement): void {
+  const query = input.value.trim().toLowerCase();
+  const picker = input.closest<HTMLElement>('[data-country-picker]');
+  if (!picker) return;
+  const rows = [...picker.querySelectorAll<HTMLLIElement>('[data-country-list] li')];
+  rows.forEach(row => {
+    const haystack = `${row.getAttribute('data-search') ?? ''} ${row.querySelector('.country-name')?.textContent ?? ''} ${row.querySelector('.country-code')?.textContent ?? ''}`.toLowerCase();
+    row.hidden = !haystack.includes(query);
+  });
+  const empty = picker.querySelector<HTMLElement>('[data-country-empty]');
+  if (empty) empty.hidden = rows.some(row => !row.hidden);
+}
+
 app.addEventListener('input', event => {
   const target = event.target as HTMLInputElement;
   if (target.hasAttribute('data-pool-search')) {
@@ -1430,7 +1805,10 @@ app.addEventListener('input', event => {
     providerDialog.querySelector<HTMLElement>('[data-pool-empty]')!.hidden = rows.some(row => !row.hidden);
     return;
   }
-  if(target.id==='server-search'){updateServerInventory();return;}
+  if (target.hasAttribute('data-country-search')) {
+    applyCountryFilter(target);
+    return;
+  }
   if (target.hasAttribute('data-setting-number') && Number.isFinite(Number(target.value))) {
     const key = target.dataset.settingNumber as 'proxyPort'; void perform(() => controller.updateSettings({ [key]: Number(target.value) }));
   }
@@ -1663,16 +2041,43 @@ requestAnimationFrame((timestamp) => reportPreviewFrame(timestamp));
 // The hero, the rail and the tray follow the real controller (#144):
 // refresh now and poll on the cadence the Rust backend already uses.
 if (isTauri()) {
-  // Paint the poller's last reading before anything waits on the CLI, then
-  // reconcile in the background: the window never blocks on first paint.
+  // Paint the poller's last reading immediately (in-memory Rust cache, <1ms),
+  // then load dashboard state + engine data in parallel without duplicating
+  // getDashboardState() twice on startup.
   void (async () => {
-    try { await refreshDashboardState(); }
-    catch (error) { dashboardStateReady = true; dashboardStateError = error instanceof Error ? error.message : 'Saved profile data could not be loaded'; render(); }
     try {
       const cached = await getCachedLiveStatus();
       if (cached.status) { applyLive(cached); render(); }
     } catch { /* first run: nothing cached yet */ }
-    await refreshStatus({ silent: true });
+    const generation = ++requestGeneration;
+    await Promise.allSettled([
+      refreshDashboardState().catch(error => {
+        dashboardStateReady = true;
+        dashboardStateError = error instanceof Error ? error.message : 'Saved profile data could not be loaded';
+        render();
+      }),
+      getLiveStatus({ force: false })
+        .then(live => { if (generation === requestGeneration) applyLive(live); })
+        .catch(() => { if (generation === requestGeneration) previewState = 'failed'; }),
+      refreshEngineData({ skipDashboardState: true }),
+    ]);
+    if (generation === requestGeneration) render();
   })();
   window.setInterval(() => { if (!busy) void refreshStatus({ silent: true, poll: true }); }, 5000);
+} else {
+  // Browser preview: when the Vite dev server runs with PROXY_ROUTER_PREVIEW_LIVE=1,
+  // load the real installed dashboard state so the country list shows every
+  // WireGuard config stored in proxy-router instead of the demo fixture.
+  void (async () => {
+    livePreview = await hasLivePreview();
+    if (!livePreview) return;
+    let loaded: DashboardState | null = null;
+    try { loaded = await getDashboardState(); installDashboardState(loaded, false); }
+    catch { /* keep fixture state */ }
+    if (!loaded?.exitMap) {
+      try { exitMap = await getExitMap(); exitMapError = null; } catch { /* ignore */ }
+    }
+    try { await refreshStatus({ silent: true }); } catch { /* ignore */ }
+    render();
+  })();
 }

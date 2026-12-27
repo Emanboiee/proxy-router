@@ -6,7 +6,6 @@ import os
 import re
 import secrets
 from pathlib import Path
-import urllib.request
 
 TAG = "model-egress"
 
@@ -87,12 +86,14 @@ def apply(config, options, credential):
 
 class Controller:
     def __init__(self, options, credential):
+        import urllib.request
         self.options = options
         self.url = f"http://127.0.0.1:{options['control_port']}/proxies/{TAG}"
         self.credential = credential
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def _request(self, method, value=None):
+        import urllib.request
         body = json.dumps(value).encode() if value is not None else None
         request = urllib.request.Request(self.url, data=body, method=method, headers={
             'Authorization': 'Bearer ' + self.credential, 'Content-Type': 'application/json'})

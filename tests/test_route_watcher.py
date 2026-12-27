@@ -829,3 +829,103 @@ class ProviderForHostTests(unittest.TestCase):
                                    stderr="curl: (7) no route to host")
         result = w.probe_target(Path("/tmp"), "opencode.ai", runner=fake_runner)
         self.assertTrue(result["underlay_signal"])
+
+    def test_tunnel_not_ready_signal_defers_in_probe_and_log(self):
+        """#176: explicit tunnel-not-ready signals defer rotation rather than rotating."""
+        def fake_runner(*args, **kwargs):
+            return SimpleNamespace(returncode=7, stdout="000",
+                                   stderr="curl: (7) wireguard tunnel not ready")
+        result = w.probe_target(Path("/tmp"), "discord.com", runner=fake_runner)
+        self.assertTrue(result["transport_failure"])
+        self.assertTrue(result["underlay_signal"])
+
+        event = w.parse_line(
+            "ERROR open connection to discord.com:443 using outbound/wireguard[proton2]: tunnel-not-ready"
+        )
+        self.assertIsNotNone(event)
+        self.assertTrue(event["failure"])
+        self.assertTrue(event["underlay_signal"])
+
+    def test_underlay_check_treats_stale_or_future_timestamp_as_unknown(self):
+        """#176: stale or future network-health timestamps read as unknown."""
+        stale = json.dumps({
+            "connected": True, "supported": True, "identity": "available",
+            "checked_at": int(time.time()) - 300,
+        })
+        future = json.dumps({
+            "connected": True, "supported": True, "identity": "available",
+            "checked_at": int(time.time()) + 300,
+        })
+        fresh = json.dumps({
+            "connected": True, "supported": True, "identity": "available",
+            "checked_at": int(time.time()),
+        })
+        self.assertFalse(w._underlay_healthy(
+            Path("/tmp"), runner=lambda *a, **k: SimpleNamespace(returncode=0, stdout=stale, stderr="")
+        ))
+        self.assertFalse(w._underlay_healthy(
+            Path("/tmp"), runner=lambda *a, **k: SimpleNamespace(returncode=0, stdout=future, stderr="")
+        ))
+        self.assertTrue(w._underlay_healthy(
+            Path("/tmp"), runner=lambda *a, **k: SimpleNamespace(returncode=0, stdout=fresh, stderr="")
+        ))
+
+    def test_issue_176_isolated_port_2281_acceptance_matrix(self):
+        """#176 acceptance matrix on isolated root + non-production port 2281 (never 2080)."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "state").mkdir()
+            (root / "logs").mkdir()
+            (root / "router.json").write_text(json.dumps({
+                "port": 2281,
+                "providers": {"proton2": {"directory": "providers/proton2"}},
+                "routes": [{"id": "discord", "provider": "proton2", "domains": ["discord.com"]}],
+            }))
+            (root / "logs" / "sing-box.log").write_text("")
+
+            probed_proxies: list[str] = []
+            rotations: list[tuple[str, str | None]] = []
+            underlay_state = {"healthy": False}
+            ticks = {"n": 0}
+
+            def fake_probe(r, host, **kw):
+                probed_proxies.append(f"http://127.0.0.1:{w.router_port(r)}")
+                if ticks["n"] == 1:
+                    return {"ok": False, "transport_failure": True, "underlay_signal": True,
+                            "error": "tunnel-not-ready", "host": host}
+                return {"ok": False, "transport_failure": True, "underlay_signal": False,
+                        "error": "tls handshake reset", "host": host}
+
+            def fake_rotate(r, provider, host=None):
+                rotations.append((provider, host))
+                return {"ok": True, "provider": provider, "host": host}
+
+            def fake_sleep(_sec):
+                ticks["n"] += 1
+                clock["t"] += float(w.PROBE_EVERY_SECONDS + 1.0)
+                if ticks["n"] == 3:
+                    assert rotations == [], f"unexpected rotation during underlay outage: {rotations}"
+                    underlay_state["healthy"] = True
+                if ticks["n"] >= 6:
+                    w.enabled_file(root).unlink(missing_ok=True)
+
+            clock = {"t": 1000.0}
+
+            with mock.patch.object(w, "engine_pid_alive", return_value=True), \
+                 mock.patch.object(w, "_underlay_healthy", side_effect=lambda *_a, **_k: underlay_state["healthy"]), \
+                 mock.patch.object(w, "probe_target", side_effect=fake_probe), \
+                 mock.patch.object(w, "rotate_provider", side_effect=fake_rotate), \
+                 mock.patch.object(w, "_network_check_hop", return_value=None), \
+                 mock.patch.object(w, "client_snapshot", return_value=[]), \
+                 mock.patch.object(w.signal, "signal", return_value=None), \
+                 mock.patch.object(w.time, "monotonic", side_effect=lambda: clock["t"]):
+                w.worker(root, interval=0.5, sleep=fake_sleep)
+
+            self.assertTrue(probed_proxies)
+            self.assertTrue(all(p == "http://127.0.0.1:2281" for p in probed_proxies))
+            self.assertFalse(any("2080" in p for p in probed_proxies))
+            self.assertEqual(rotations, [("proton2", "discord.com")])
+            events = [json.loads(line) for line in w.events_file(root).read_text().splitlines() if line.strip()]
+            reasons = {e.get("reason") for e in events if e.get("kind") == "rotation_deferred"}
+            self.assertIn("underlay_unavailable", reasons)
+            self.assertIn("explicit_underlay_signal", reasons)

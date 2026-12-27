@@ -214,7 +214,10 @@ def _launch_options(root: Path) -> dict:
                    "USER": owner.pw_name, "LOGNAME": owner.pw_name}
             options["env"] = env
     else:
-        options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        options["creationflags"] = (
+            subprocess.CREATE_NEW_PROCESS_GROUP
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        )
     return options
 
 

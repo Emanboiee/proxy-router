@@ -142,6 +142,13 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
 
 /* Console Overview: hairline cards, lime accent, mono telemetry, no glows. */
 :root[data-layout="console"] .console-page { animation: none; }
+/* The dashboard rebuilds #main on every action and poll. Entrance choreography
+   must not replay on those rebuilds or the whole screen bounces. */
+:root[data-layout="console"] .page-section,
+:root[data-layout="console"] .page-section > *,
+:root[data-layout="console"] .page-section .cards > *,
+:root[data-layout="console"] .page-section .two-column > *,
+:root[data-layout="console"] .page-section .layout-presets > * { animation: none; }
 /* Console motion: deliberate, quiet transitions on the controls that change state.
    The global prefers-reduced-motion rule in style.css disables all of these. */
 :root[data-layout="console"] .power .arc,
@@ -397,6 +404,17 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
   cursor: pointer;
 }
 :root[data-layout="console"] .console-route-rows .row { align-items: center; }
+:root[data-layout="console"] .hero-country { display: grid; justify-items: center; gap: 2px; }
+:root[data-layout="console"] .hero-flag { font-size: 2.5rem; line-height: 1.1; }
+:root[data-layout="console"] .hero-country-name { margin: 0; font-size: 1.5rem; font-weight: 600; letter-spacing: -.03em; color: var(--console-ink); }
+:root[data-layout="console"] .hero-country-sub { margin: 0; font-size: .78rem; color: var(--console-muted); }
+:root[data-layout="console"] .hero-picker { display: grid; justify-items: center; gap: var(--space-2); width: 100%; }
+:root[data-layout="console"] .hero-picker .server-preference-row { width: min(20rem, 100%); margin-top: var(--space-2); }
+:root[data-layout="console"] .hero-picker .server-preference-row .select-trigger { min-height: 38px; background: #171a0d; border-color: #30371c; color: var(--console-ink); }
+:root[data-layout="console"] .hero-picker .server-preference-row .select-trigger:hover { background: #202415; }
+:root[data-layout="console"] .hero-picker .hero-mode-note,
+:root[data-layout="console"] .hero-picker .server-hint,
+:root[data-layout="console"] .hero-picker .vpn-mode-control { display: none; }
 :root[data-layout="console"] .console-row-note {
   display: block;
   margin-top: 2px;
@@ -426,7 +444,13 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
   :root[data-layout="console"] main { padding: var(--space-4) var(--space-3); }
   :root[data-layout="console"] .g-hero { grid-template-columns: 1fr; }
   :root[data-layout="console"] .g-2 { grid-template-columns: 1fr; }
-  :root[data-layout="console"] .hero { min-height: 240px; }
+  :root[data-layout="console"] .hero { min-height: 240px; gap: var(--space-2); padding: var(--space-3); }
+  :root[data-layout="console"] .hero-flag { font-size: 1.6rem; }
+  :root[data-layout="console"] .hero-country-name { font-size: 1.15rem; }
+  :root[data-layout="console"] .hero-country-sub { font-size: .72rem; }
+  :root[data-layout="console"] .power { width: 96px; height: 96px; }
+  :root[data-layout="console"] .power .node .power-glyph { width: 28px; height: 28px; }
+  :root[data-layout="console"] .hero-picker .server-preference-row { width: 100%; margin-top: 0; }
   :root[data-layout="console"] .spark { height: 150px; }
   :root[data-layout="console"] .rail-status { display: none; }
   :root[data-layout="console"] #app { display: block; height: auto; min-height: 100dvh; }
@@ -481,3 +505,25 @@ html[data-layout="console"][data-scheme="light"]:has(.polished-preview) {
 :root[data-layout="console"] .console-page .panel-heading h2,
 :root[data-layout="console"] .console-page .panel > h2 { font-size: 1rem; font-weight: 600; }
 :root[data-layout="console"] .console-page .section-heading .lead { color: var(--console-muted); }
+:root[data-layout="console"] .country-panel { width: 100%; margin: 0; padding: var(--space-3); background: var(--console-card); border-color: var(--console-line); }
+:root[data-layout="console"] .country-current { background: #111; }
+:root[data-layout="console"] .country-current-name { color: var(--console-ink); }
+:root[data-layout="console"] .country-search { background: #111; border-color: var(--console-line); color: var(--console-ink); }
+:root[data-layout="console"] .country-row { color: var(--console-ink); }
+:root[data-layout="console"] .country-row:hover { background: #1a1a1a; }
+:root[data-layout="console"] .country-row[aria-pressed="true"] { background: color-mix(in srgb, var(--console-accent) 18%, #111); }
+:root[data-layout="console"] .country-row[aria-pressed="true"] .country-code { color: var(--console-accent); }
+:root[data-layout="console"] .hero-picker .country-list { max-height: min(11rem, 24dvh); }
+@media (max-width: 650px) {
+  :root[data-layout="console"] .hero { min-height: 0; gap: var(--space-1); padding: var(--space-2); }
+  :root[data-layout="console"] .hero-flag { font-size: 1.25rem; }
+  :root[data-layout="console"] .hero-country-name { font-size: 1rem; }
+  :root[data-layout="console"] .hero-country-sub { display: none; }
+  :root[data-layout="console"] .power { width: 64px; height: 64px; }
+  :root[data-layout="console"] .power .node .power-glyph { width: 20px; height: 20px; }
+  :root[data-layout="console"] .hero-picker { gap: 4px; }
+  :root[data-layout="console"] .hero-picker .country-search-label { display: none; }
+  :root[data-layout="console"] .hero-picker .country-search { min-height: 30px; padding: 2px 8px; }
+  :root[data-layout="console"] .hero-picker .country-row { min-height: 30px; padding: 2px 8px; }
+  :root[data-layout="console"] .hero-picker .country-list { max-height: 4rem; }
+}

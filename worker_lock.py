@@ -29,14 +29,24 @@ def exclusive(path: Path, *, timeout: float = 5.0):
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle = path.open("a")
+    if os.name == "nt":
+        # Open without truncation or append-growth so another holder's byte-0
+        # lock never causes an immediate PermissionError before spinning.
+        fd = os.open(str(path), os.O_CREAT | os.O_RDWR)
+        handle = os.fdopen(fd, "r+b")
+    else:
+        handle = path.open("a")
     try:
         if os.name == "nt":
             import msvcrt
 
-            handle.seek(0)
-            handle.write("0")
-            handle.flush()
+            if os.fstat(handle.fileno()).st_size == 0:
+                try:
+                    handle.seek(0)
+                    handle.write(b"0")
+                    handle.flush()
+                except OSError:
+                    pass
             handle.seek(0)
             _spin(lambda: _try_nt_lock(handle), timeout, path)
         else:
@@ -73,6 +83,7 @@ def _try_nt_lock(handle) -> bool:
     import msvcrt
 
     try:
+        handle.seek(0)
         msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
         return True
     except OSError:

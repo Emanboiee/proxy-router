@@ -101,9 +101,9 @@ impl TrayOwnerLease {
             serde_json::to_writer(&mut temp, &record)
                 .map_err(|error| io::Error::new(io::ErrorKind::Other, error))?;
             temp.write_all(b"\n")?;
-            temp.sync_all()?;
+            temp.flush()?;
             drop(temp);
-            fs::rename(&temp_path, &self.path)
+            rename_replacing(&temp_path, &self.path)
         })();
         if result.is_err() {
             let _ = fs::remove_file(&temp_path);
@@ -136,6 +136,26 @@ impl TrayOwnerLease {
             Err(error) => Err(error),
         }
     }
+}
+
+fn rename_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        // Antivirus or a concurrent Python reader can hold a brief sharing lock
+        // on Windows; retry transient PermissionDenied before failing the beat.
+        for attempt in 0..4 {
+            match fs::rename(from, to) {
+                Ok(()) => return Ok(()),
+                Err(error)
+                    if attempt < 3 && error.kind() == io::ErrorKind::PermissionDenied =>
+                {
+                    thread::sleep(Duration::from_millis(10 * (attempt + 1)));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    fs::rename(from, to)
 }
 
 #[cfg(test)]

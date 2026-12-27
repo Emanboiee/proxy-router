@@ -1,6 +1,7 @@
 import {test, expect} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
+
 /**
  * New task — port the isolated "Signal Console" redesign into the real app as
  * an opt-in `console` layout. Iteration 1 proves the shell + Overview identity:
@@ -9,8 +10,7 @@ import AxeBuilder from '@axe-core/playwright';
  * Real actions (connect/disconnect) and navigation must keep working.
  */
 async function chooseConsoleLayout(page: import('@playwright/test').Page): Promise<void> {
-  await page.getByRole('link', {name: 'Appearance', exact: true}).click();
-  await page.getByRole('button', {name: /^Console/}).click();
+  await page.getByRole('button', {name: 'Expand to full app'}).click();
   await expect(page.locator('html')).toHaveAttribute('data-layout', 'console');
   await page.getByRole('link', {name: 'Overview', exact: true}).click();
 }

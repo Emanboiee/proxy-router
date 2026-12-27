@@ -11,37 +11,30 @@ profile, so it is written mode 0600 alongside the input profiles.
 """
 from __future__ import annotations
 
-import argparse
-import configparser
-import datetime
-import getpass
-import hashlib
-import ipaddress
-import json
-import os
-import platform
+import sys
+from pathlib import Path
+
+# Fast CLI dispatch for read-only/geo dashboard & network subcommands before
+# loading router's 8K-line engine stack (~5-7x faster on macOS & Windows).
+if __name__ == "__main__" and len(sys.argv) >= 2:
+    if len(sys.argv) == 3 and sys.argv[1] == "dashboard" and sys.argv[2] in ("state", "exit-map", "geo-lookup"):
+        import config_schema as _cs, dashboard_profile_manager as _dpm
+        from types import SimpleNamespace as _NS
+        sys.exit(_dpm.run_cli(_cs.runtime_root(Path(__file__).resolve().parent.resolve()), _NS(dashboard_action=sys.argv[2])))
+    if sys.argv[1] in ("network-status", "network-preset"):
+        import config_schema as _cs, network_control as _nc
+        _rc = _nc.run_fast_cli(_cs.runtime_root(Path(__file__).resolve().parent.resolve()), sys.argv[1:])
+        if _rc is not None:
+            sys.exit(_rc)
+
+import argparse, configparser, datetime, hashlib, ipaddress, json, os, re, shlex, shutil, signal, socket, stat, subprocess, tempfile, threading, time, urllib.parse
+
+_REAL_SUBPROCESS_RUN = subprocess.run
 try:
     import pwd
 except ImportError:  # Windows has no POSIX account database module.
     pwd = None
-import random
-import re
-import shlex
-import shutil
-import signal
-import socket
-import stat
-import subprocess
-import sys
-import tempfile
-import threading
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
-import zipfile
 from types import SimpleNamespace
-from pathlib import Path
 from typing import Any
 
 import config_schema
@@ -51,6 +44,7 @@ import autodetect_refresh
 import probe_paths
 import provider_upstream
 import egress
+import geo
 import macos_proxy
 import model_selector_integration as model_selector
 import probe_restore
@@ -218,7 +212,8 @@ def sing_box_version() -> tuple[int, int, int] | None:
     if sing_box is not None:
         try:
             result = subprocess.run(
-                [sing_box, "version"], capture_output=True, text=True, timeout=10
+                [sing_box, "version"], capture_output=True, text=True, timeout=10,
+                **engine.win_subprocess_kwargs(),
             )
             match = re.search(r"version\s+[vV]?(\d+)\.(\d+)\.(\d+)", result.stdout)
             if match:
@@ -675,6 +670,8 @@ def load_config() -> int:
         return fail(f"bad {CONFIG_FILE.name}: provider names/entries are invalid")
     normalized_fallbacks: dict[str, list[str]] = {}
     for name, entry in providers.items():
+        if entry.get("country") is not None and not geo.valid_country_pin(entry["country"]):
+            return fail(f"bad {CONFIG_FILE.name}: provider '{name}' country must be 'auto' or a two-letter ISO code")
         if key_error := provider_upstream.provider_key_error(entry):
             return fail(f"bad {CONFIG_FILE.name}: provider '{name}' {key_error}")
         if "fail_open_direct" in entry and not isinstance(entry["fail_open_direct"], bool):
@@ -966,7 +963,7 @@ def provider_dir(name: str) -> Path:
 
 
 def provider_files(name: str) -> list[Path]:
-    return sorted(provider_dir(name).glob("*.conf"))
+    return geo.filter_profiles(sorted(provider_dir(name).glob("*.conf")), _providers.get(name))
 
 
 def is_cooled_down(name: str, profile: Path) -> bool:
@@ -1724,6 +1721,7 @@ def autodetect_source(source: str = "twitch", *, reload: bool = True,
         return 0 if quiet else fail(
             f"autodetection source '{source}' is not configured (have: {configured})"
         )
+    import urllib.error, urllib.request
     proxy = f"http://127.0.0.1:{_port}"
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({"http": proxy, "https": proxy})
@@ -1929,7 +1927,7 @@ def _probe_via_curl(*, port: int, url: str, timeout: float) -> dict:
         url,
     ]
     try:
-        result = subprocess.run(command, capture_output=True, timeout=float(timeout) + 2.0)
+        result = subprocess.run(command, capture_output=True, timeout=float(timeout) + 2.0, **engine.win_subprocess_kwargs())
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"ok": False, "latency_ms": None, "status": None,
                 "error": _egress_error_text(exc), "block_reason": None}
@@ -1976,6 +1974,7 @@ def probe_egress(*, port: int | None = None, url: str | None = None, timeout: fl
                 "error": f"unsafe probe target: {violation}", "block_reason": None}
     if opener is None and shutil.which("curl") is not None:
         return _probe_via_curl(port=port, url=url, timeout=float(timeout))
+    import urllib.request
     if opener is None:
         proxy = f"http://127.0.0.1:{port}"
         opener = urllib.request.build_opener(
@@ -2322,6 +2321,7 @@ def next_rotation_at(name: str) -> int | None:
     # Deterministic per-rotation jitter: seeded by the last rotation time, so
     # repeated checks agree instead of re-rolling every tick and potentially
     # deferring forever at the boundary.
+    import random
     offset = random.Random(at).randint(-(jitter // 2), jitter // 2) if jitter > 0 else 0
     return at + interval + offset
 
@@ -3298,6 +3298,7 @@ def validate_config(path: Path | None = None) -> bool:
         result = subprocess.run(
             [sing_box, "check", "-c", str(path or SING_BOX_CONFIG)],
             capture_output=True, text=True, timeout=20,
+            **engine.win_subprocess_kwargs(),
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
         print(f"router: sing-box config check failed: {exc}", file=sys.stderr)
@@ -3410,22 +3411,21 @@ def _any_our_engine_running() -> bool:
     health getter; lifecycle Stop handles the same condition as a hard error.
     """
     if os.name == "nt":
-        expected = _expected_engine_command()
-        if expected is None:
+        expected = _expected_engine_argv()
+        if not expected:
             return False
+        exe_name = str(expected[0]).replace("\\", "/").rsplit("/", 1)[-1]
+        pids = engine.win_find_pids_by_exe(exe_name)
+        if pids is not None:
+            return any((c := engine.win_process_command_line(p)) and _command_is_our_engine(c) for p in pids)
         try:
             result = subprocess.run(
-                ["powershell", "-NoProfile", "-Command",
-                 "(Get-CimInstance Win32_Process).CommandLine"],
-                capture_output=True,
-                text=True,
-                timeout=5,
+                ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Process).CommandLine"],
+                capture_output=True, text=True, timeout=5, **engine.win_subprocess_kwargs(),
             )
         except (OSError, subprocess.TimeoutExpired):
             return False
-        if result.returncode != 0:
-            return False
-        return any(_command_is_our_engine(line) for line in result.stdout.splitlines())
+        return result.returncode == 0 and any(_command_is_our_engine(line) for line in result.stdout.splitlines())
     try:
         return bool(_find_our_engine_pids())
     except EngineIdentityError:
@@ -3464,8 +3464,7 @@ def engine_alive(*, skip_helper: bool = False) -> bool:
     # #236: status is read-only; log bounding happens at engine_start only.
     try:
         if os.name == "nt":
-            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True, timeout=3).stdout
-            return str(pid) in out
+            return engine.win_pid_alive(pid)
         os.kill(pid, 0)
         return True
     except PermissionError:
@@ -3849,11 +3848,12 @@ def engine_start(use_existing_config: bool = False, *, recover: bool = True) -> 
     log_handle = None
     try:
         log_handle = LOG_FILE.open("ab")
-        popen_kwargs = {"stdout": log_handle, "stderr": subprocess.STDOUT, "cwd": ROOT}
-        if os.name == "nt":
-            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-        else:
-            popen_kwargs["start_new_session"] = True
+        popen_kwargs = {
+            "stdout": log_handle,
+            "stderr": subprocess.STDOUT,
+            "cwd": ROOT,
+            **engine.win_subprocess_kwargs(detached=True),
+        }
         process = subprocess.Popen([sing_box, "run", "-c", str(SING_BOX_CONFIG)], **popen_kwargs)
     except OSError as exc:
         if recover and not use_existing_config and LAST_GOOD_FILE.is_file():
@@ -4238,6 +4238,16 @@ def cmd_network_disconnect() -> int:
     return 0
 
 
+def _invalidate_proxy_egress() -> None:
+    """Drop cached proxy-provider egress records across network transitions (#225)."""
+    for name in list(_providers):
+        if is_proxy_provider(name):
+            try:
+                egress_record_path(name, proxy_profile_key(name)).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def cmd_network_reconnect() -> int:
     """Re-arm proxy-router after the Wi-Fi network returns."""
     if MANUAL_OFF_FILE.is_file():
@@ -4248,6 +4258,7 @@ def cmd_network_reconnect() -> int:
         return 2
     if load_config() != 0:
         return 1
+    _invalidate_proxy_egress()
     rc = _with_lock(lambda: engine_ensure(allow_network_off=True), timeout=5.0)
     if rc != 0:
         return rc
@@ -5349,6 +5360,7 @@ def _direct_https_probe(url: str, *, opener=None, timeout: float = 4.0,
     violation = unsafe_probe_target(url, resolved_addresses=resolved_addresses)
     if violation:
         return {"status": "skipped", "error": f"unsafe probe target: {violation}"}
+    import urllib.error, urllib.request
     if opener is None:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     request = urllib.request.Request(url, headers={"User-Agent": "proxy-router-doctor/1.0"})
@@ -5640,13 +5652,17 @@ def status_json(*, fast: bool = False) -> dict:
     # makes all three call sites spawn `sudo -n` independently.
     _helper_status_memo.clear()
     _launchctl_list_reset()
+    _system_proxy_status_reset()
     if sys.platform == "darwin" and _effective_uid() != 0:
         _helper_status_memo.append(_HELPER_STATUS_PENDING)
+    if sys.platform == "darwin":
+        _system_proxy_status_memo.append(_SYSTEM_PROXY_STATUS_PENDING)
     try:
         return _status_json(fast=fast)
     finally:
         _helper_status_memo.clear()
         _launchctl_list_reset()
+        _system_proxy_status_reset()
 
 
 def _status_json(*, fast: bool = False) -> dict:
@@ -6316,15 +6332,31 @@ def _wait_effective_proxy(port: int, runner=subprocess.run, timeout: float = 2.0
     return effective
 
 
+_SYSTEM_PROXY_STATUS_PENDING = object()
+_system_proxy_status_memo: list = []
+
+
+def _system_proxy_status_reset() -> None:
+    _system_proxy_status_memo.clear()
+
+
 def _system_proxy_status_readonly() -> tuple[str, dict]:
     """Return proxy readiness plus raw effective state without a network probe."""
     if sys.platform != "darwin":
         return "skipped", {"known": False, "reason": "macOS only"}
+    if _system_proxy_status_memo:
+        cached = _system_proxy_status_memo[0]
+        if cached is not _SYSTEM_PROXY_STATUS_PENDING:
+            return cached
     effective = _effective_proxy_state()
     if not effective.get("known"):
-        return "unknown", effective
-    return ("ok" if _effective_proxy_matches(effective, _port)
-            else "system_proxy_mismatch"), effective
+        result = ("unknown", effective)
+    else:
+        result = ("ok" if _effective_proxy_matches(effective, _port)
+                  else "system_proxy_mismatch", effective)
+    if _system_proxy_status_memo:
+        _system_proxy_status_memo[0] = result
+    return result
 
 
 def system_proxy_on(runner=None) -> int:
@@ -6335,7 +6367,16 @@ def system_proxy_on(runner=None) -> int:
     """
     injected = runner is not None
     run = runner or subprocess.run
-    services = _proxy_target_services(runner) if runner is not None else _proxy_target_services()
+    active_service = active_service_name(run) if injected else active_service_name()
+    if injected:
+        services = _proxy_target_services(runner)
+    else:
+        # Reuse the already-discovered active service instead of querying
+        # route + networksetup -listnetworkserviceorder twice.
+        services = [active_service] if active_service else network_services()
+        for service in _connected_network_services():
+            if service not in services:
+                services.append(service)
     if not services:
         return fail("could not determine any macOS network services")
     strict = injected or sys.platform == "darwin"
@@ -6345,15 +6386,24 @@ def system_proxy_on(runner=None) -> int:
     snapshots = []
     conflicts = []
     for service in services:
-        before = {protocol: _service_proxy_state(service, protocol, run)
-                  for protocol in ("http", "https")}
+        if not injected and subprocess.run is _REAL_SUBPROCESS_RUN:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                f_http = pool.submit(_service_proxy_state, service, "http", run)
+                f_https = pool.submit(_service_proxy_state, service, "https", run)
+                f_aux = pool.submit(_capture_proxy_aux, service, run)
+                before = {"http": f_http.result(), "https": f_https.result()}
+                aux = f_aux.result()
+        else:
+            before = {protocol: _service_proxy_state(service, protocol, run)
+                      for protocol in ("http", "https")}
+            aux = _capture_proxy_aux(service, run)
         if strict:
             for protocol, state in before.items():
                 if not state.get("known"):
                     conflicts.append(f"{service} {protocol} proxy state unavailable")
                 elif state.get("enabled") and not _proxy_endpoint_matches(state, _port):
                     conflicts.append(f"{service} {protocol} proxy {state.get('server')}:{state.get('port')}")
-        aux = _capture_proxy_aux(service, run)
         current_bypass = aux.get("bypass", {}).get("domains") or []
         applied_bypass = list(dict.fromkeys(system_proxy_bypass_domains() + current_bypass))
         prior = previous_records.get(service, {})
@@ -6408,7 +6458,6 @@ def system_proxy_on(runner=None) -> int:
         # Apply the physical/default-route service first. A connected
         # extension is touched only if the effective global state still does
         # not converge to our endpoint after that local change.
-        active_service = active_service_name(run) if injected else active_service_name()
         if active_service and any(r["service"] == active_service for r in snapshots):
             physical = [r for r in snapshots if r["service"] == active_service]
             extensions = [r for r in snapshots if r["service"] != active_service]
@@ -6588,17 +6637,26 @@ def system_proxy_off(runner=None) -> int:
                 failures.append(f"{service} {protocol}: {exc}")
 
         if record:
+            # Capture PAC/WPAD/bypass once per service instead of spawning
+            # three redundant sets of networksetup queries.
+            saved_aux = record.get("aux") or {}
+            need_aux = (
+                saved_aux.get("pac", {}).get("enabled") is not None
+                or saved_aux.get("wpad", {}).get("enabled") is not None
+                or saved_aux.get("bypass", {}).get("domains") is not None
+            )
+            current_aux = _capture_proxy_aux(service, run) if need_aux else {}
             # PAC/WPAD were explicitly disabled by Connect. Restore only when
             # the current state still looks like our post-Connect state;
             # user changes made after Connect are preserved.
             for flag, key in (("-setautoproxystate", "pac"),
                               ("-setproxyautodiscovery", "wpad")):
-                before_entry = (record.get("aux") or {}).get(key, {})
+                before_entry = saved_aux.get(key, {})
                 before = before_entry.get("enabled")
                 if before is None:
                     continue
                 try:
-                    current_entry = _capture_proxy_aux(service, run).get(key, {})
+                    current_entry = current_aux.get(key, {})
                     current = current_entry.get("enabled")
                     same_pac_url = (key != "pac" or
                                     current_entry.get("url") == before_entry.get("url"))
@@ -6611,10 +6669,10 @@ def system_proxy_off(runner=None) -> int:
                 except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError) as exc:
                     failures.append(f"{service} {key}: {exc}")
 
-            before_domains = (record.get("aux") or {}).get("bypass", {}).get("domains")
+            before_domains = saved_aux.get("bypass", {}).get("domains")
             if before_domains is not None:
                 try:
-                    current_domains = _capture_proxy_aux(service, run).get("bypass", {}).get("domains")
+                    current_domains = current_aux.get("bypass", {}).get("domains")
                     ours_domains = record.get("applied_bypass", state.get("proxy_bypass_domains", _LOCAL_PROXY_BYPASS))
                     if current_domains == ours_domains and current_domains != before_domains:
                         _run_result(run, ["networksetup", "-setproxybypassdomains", service, *(before_domains or ["Empty"])],
@@ -6805,6 +6863,7 @@ def _elevate_macos() -> int:
     owner_uid = os.getuid()
     owner_gid = os.getgid()
     members = ("router.py", "privileged_helper.py", "privileged_installer.py", "sing-box-release.json")
+    import zipfile
     archive_path = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -7058,6 +7117,7 @@ def _install_privileged_helper_root() -> int:
     """Authenticated root phase: revoke legacy grant, stage helper, install v2."""
     if _effective_uid() != 0:
         return fail("privileged helper install root phase requires administrator approval")
+    import platform, urllib.error, urllib.request
     try:
         import privileged_helper
         import privileged_installer
@@ -7393,6 +7453,10 @@ def main() -> int:
     if args.cmd == "dashboard":
         import dashboard_profile_manager as dashboard_profiles
 
+        # Read-only queries and network geo-lookups never touch the engine or
+        # router.json and must not serialize behind (or hold) state/engine.lock.
+        if args.dashboard_action in ("state", "exit-map", "geo-lookup"):
+            return dashboard_profiles.run_cli(ROOT, args)
         return _with_lock(lambda: dashboard_profiles.run_cli(ROOT, args), timeout=5.0)
     if args.cmd == "elevate":
         return cmd_elevate(args.action)
@@ -7803,28 +7867,32 @@ class _EngineLock:
 
     def __enter__(self) -> "_EngineLock":
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = self._path.open("w")
         if os.name == "nt":
             import msvcrt
 
-            self._file.write("0")
-            self._file.flush()
-            self._file.seek(0)
-            if self._timeout is not None:
-                deadline = time.monotonic() + self._timeout
-                while True:
-                    try:
-                        msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
-                        break
-                    except OSError:
-                        if time.monotonic() >= deadline:
-                            self._file.close()
-                            self._file = None
-                            raise TimeoutError("engine lock busy")
-                        time.sleep(0.05)
-            else:
-                msvcrt.locking(self._file.fileno(), msvcrt.LK_LOCK, 1)
+            fd = os.open(str(self._path), os.O_CREAT | os.O_RDWR)
+            self._file = os.fdopen(fd, "r+b")
+            if os.fstat(fd).st_size == 0:
+                try:
+                    self._file.seek(0)
+                    self._file.write(b"0")
+                    self._file.flush()
+                except OSError:
+                    pass
+            deadline = None if self._timeout is None else time.monotonic() + self._timeout
+            while True:
+                try:
+                    self._file.seek(0)
+                    msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        self._file.close()
+                        self._file = None
+                        raise TimeoutError("engine lock busy")
+                    time.sleep(0.05)
         else:
+            self._file = self._path.open("w")
             import fcntl
 
             if self._timeout is not None:

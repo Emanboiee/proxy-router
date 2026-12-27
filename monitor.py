@@ -550,20 +550,25 @@ def _pid_matches(pid: int, root: Path) -> bool:
     if pid <= 0:
         return False
     root = Path(root).resolve()
-    try:
-        if os.name == "nt":
-            command = [
-                "powershell", "-NoProfile", "-Command",
-                f"(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\").CommandLine",
-            ]
-        else:
+    if os.name == "nt":
+        import engine
+
+        command_line = engine.win_process_command_line(pid) or ""
+        if not command_line:
+            return False
+    else:
+        try:
             command = ["ps", "-p", str(pid), "-o", "command="]
-        result = subprocess.run(command, capture_output=True, text=True, timeout=3)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    command_line = result.stdout or ""
+            result = subprocess.run(command, capture_output=True, text=True, timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        command_line = result.stdout or ""
     try:
-        tokens = shlex.split(command_line)
+        raw_tokens = shlex.split(command_line, posix=(os.name != "nt"))
+        tokens = [
+            tok[1:-1] if os.name == "nt" and len(tok) >= 2 and tok[0] == tok[-1] == '"' else tok
+            for tok in raw_tokens
+        ]
     except ValueError:
         tokens = command_line.split()
     script_ok = any(Path(token).name == "monitor.py" for token in tokens)
@@ -641,9 +646,14 @@ def _start_locked(root: Path, interval: int | None) -> dict:
     os.chmod(enabled_file(root), 0o600)
     command = worker_command(root, interval)
     try:
+        import engine
+
         proc = subprocess.Popen(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, start_new_session=True,
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            **engine.win_subprocess_kwargs(detached=True),
         )
     except OSError as exc:
         enabled_file(root).unlink(missing_ok=True)

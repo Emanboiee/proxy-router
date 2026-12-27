@@ -1,5 +1,14 @@
 import {test, expect} from '@playwright/test';
 
+// The dashboard now opens in Compact by default; expand to the full Console
+// app for legacy specs that navigate the full chrome.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'console'); } catch {}
+  });
+});
+
+
 /**
  * Council C2 R1 P0/P1 regression: in the real desktop app the Console Routes
  * screen must drive the engine, not the browser's localStorage profile. The

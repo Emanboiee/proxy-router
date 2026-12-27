@@ -4,6 +4,15 @@ import AxeBuilder from '@axe-core/playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { parseStatus, parseWireGuardConfig } from '../src/controller';
 
+// These specs cover the legacy Horizontal Home/pages; the dashboard now
+// defaults to the Console layout, so pin the explicit legacy layout choice.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'horizontal'); } catch {}
+  });
+});
+
+
 const evidence = 'evidence';
 mkdirSync(evidence, { recursive: true });
 

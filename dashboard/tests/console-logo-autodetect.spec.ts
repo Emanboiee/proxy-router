@@ -1,5 +1,14 @@
 import {test, expect} from '@playwright/test';
 
+// The dashboard now opens in Compact by default; expand to the full Console
+// app for legacy specs that navigate the full chrome.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'console'); } catch {}
+  });
+});
+
+
 /**
  * C7 — Site logos are auto-detected once and stored as data URLs, so the same
  * logo survives reloads and works inside Tauri (CSP allows img-src data: but

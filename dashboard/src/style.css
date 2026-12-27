@@ -349,7 +349,7 @@ dialog { color: var(--ink); background: var(--surface); border: var(--border); b
   .detail-grid { grid-template-columns: repeat(2, 1fr); }
   .theme-grid { grid-template-columns: repeat(2, 1fr); }
 }
-@media (max-width: 650px) { body { overflow-x: hidden; overflow-y: auto; } #app { display: block; height: auto; min-height: 100dvh; }.rail { width: auto; border-right: 0; border-bottom: var(--border); padding: var(--space-2) var(--space-3); gap: var(--space-2); }.rail-note, .rail-status { display: none; } #menu { display: block; }.rail nav { display: none; }.rail:has(#menu[aria-expanded="true"]) nav { display: grid; }.topbar, footer { padding: var(--space-2) var(--space-3); flex-wrap: wrap; }.topbar-actions { gap: var(--space-2); } main { overflow: visible; padding: var(--space-4) var(--space-3); }.hero-heading, .section-heading { display: block; }.hero-actions, .section-actions { justify-content: flex-start; margin-top: var(--space-3); }.control-grid { grid-template-columns: 1fr; }.summary-list { margin-top: var(--space-4); }.summary-row { grid-template-columns: 1fr; padding: var(--space-3); gap: var(--space-3); }.summary-tools { justify-content: flex-start; }.summary-tools label { width: 100%; min-width: 0; }.routing-summary > .text-link { justify-self: start; }.profile-cards .profile-card, .provider-cards .provider-card { grid-template-columns: 1fr; grid-template-areas: none; gap: var(--space-2); padding: var(--space-3); }.profile-cards .profile-card .panel-heading, .profile-cards .profile-card > p, .profile-cards .profile-card .profile-meta, .profile-cards .profile-card .card-actions { grid-column: 1; grid-row: auto; }.profile-cards .profile-card .card-actions, .provider-cards .provider-card .provider-controls { grid-column: 1; grid-row: auto; justify-content: flex-start; }.provider-cards .provider-card .card-actions { grid-column: 1; }.preset-grid, .scheme-grid { grid-template-columns: 1fr; }.form-grid { grid-template-columns: 1fr; }.form-grid .wide { grid-column: auto; }.info-row, .tip, .danger-zone { align-items: flex-start; flex-direction: column; }.detail-grid { grid-template-columns: 1fr 1fr; }.page-section { padding-bottom: var(--space-4); } h1 { font-size: 2.65rem; } }
+@media (max-width: 650px) { body { overflow-x: hidden; overflow-y: auto; } #app { display: block; height: auto; min-height: 100dvh; }.rail { width: auto; border-right: 0; border-bottom: var(--border); padding: var(--space-2) var(--space-3); gap: var(--space-2); }.rail-note, .rail-status { display: none; } #menu { display: block; }.rail nav { display: none; }.rail:has(#menu[aria-expanded="true"]) nav { display: grid; }.topbar, footer { padding: var(--space-2) var(--space-3); flex-wrap: wrap; }.topbar { display: flex; }.topbar-actions { gap: var(--space-2); margin-left: auto; } main { overflow: visible; padding: var(--space-4) var(--space-3); }.hero-heading, .section-heading { display: block; }.hero-actions, .section-actions { justify-content: flex-start; margin-top: var(--space-3); }.control-grid { grid-template-columns: 1fr; }.summary-list { margin-top: var(--space-4); }.summary-row { grid-template-columns: 1fr; padding: var(--space-3); gap: var(--space-3); }.summary-tools { justify-content: flex-start; }.summary-tools label { width: 100%; min-width: 0; }.routing-summary > .text-link { justify-self: start; }.profile-cards .profile-card, .provider-cards .provider-card { grid-template-columns: 1fr; grid-template-areas: none; gap: var(--space-2); padding: var(--space-3); }.profile-cards .profile-card .panel-heading, .profile-cards .profile-card > p, .profile-cards .profile-card .profile-meta, .profile-cards .profile-card .card-actions { grid-column: 1; grid-row: auto; }.profile-cards .profile-card .card-actions, .provider-cards .provider-card .provider-controls { grid-column: 1; grid-row: auto; justify-content: flex-start; }.provider-cards .provider-card .card-actions { grid-column: 1; }.preset-grid, .scheme-grid { grid-template-columns: 1fr; }.form-grid { grid-template-columns: 1fr; }.form-grid .wide { grid-column: auto; }.info-row, .tip, .danger-zone { align-items: flex-start; flex-direction: column; }.detail-grid { grid-template-columns: 1fr 1fr; }.page-section { padding-bottom: var(--space-4); } h1 { font-size: 2.65rem; } }
 @media (max-width: 650px) { .layout-presets { grid-template-columns: 1fr; } }
 @keyframes page-enter {
   from { transform: translateY(6px); }
@@ -796,3 +796,37 @@ dialog#profile-dialog[open] .profile-editor {
 
 /* Mobile: collapse to the existing top-bar + Menu pattern used by the other
    presets, so nothing new is needed below 651px. */
+/* Always-visible searchable country list (Home / Overview). */
+.country-panel { display: grid; grid-template-columns: minmax(0, .75fr) minmax(0, 1.25fr); gap: var(--space-4); align-items: start; width: min(100%, 62rem); margin: var(--space-5) auto 0; padding: var(--space-4); border: var(--border); border-radius: var(--radius); background: var(--surface); text-align: left; }
+.country-current { display: grid; justify-items: start; gap: var(--s2); align-content: center; min-height: 10rem; padding: var(--space-3) var(--space-4); border-radius: var(--radius); background: var(--canvas); }
+.country-current-flag { font-size: 2.75rem; line-height: 1.1; }
+.country-current-flag .flag-img { display: block; width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
+.country-current-flag .ui-icon { display: block; width: 40px; height: 40px; color: var(--muted); }
+.flag-img { display: inline-block; border-radius: 50%; object-fit: cover; vertical-align: middle; }
+.country-current-name { margin: 0; font-size: clamp(1.5rem, 3vw, 2.1rem); font-weight: 600; letter-spacing: -.03em; color: var(--ink); }
+.country-current-sub { margin: 0; color: var(--muted); font-size: var(--text-sm); }
+.country-picker { display: grid; gap: var(--s2); min-width: 0; }
+.country-search-label { color: var(--muted); font-size: var(--text-sm); }
+.country-search { width: 100%; min-height: 38px; padding: var(--s2) var(--s3); background: var(--canvas); color: var(--ink); }
+.country-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: min(22rem, 50dvh); overflow-y: auto; }
+.country-row { width: 100%; display: flex; align-items: center; gap: var(--s3); min-height: 40px; padding: var(--s2) var(--s3); border: 0; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; }
+.country-row:hover { background: var(--raised-2); }
+.country-row[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--raised)); }
+.country-row .country-flag { font-size: 1.3rem; line-height: 1; display: inline-grid; place-items: center; width: 24px; height: 24px; flex: 0 0 auto; }
+.country-row .country-flag .flag-img { display: block; width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
+.country-row .country-flag .ui-icon { display: block; width: 17px; height: 17px; color: var(--muted); }
+.country-row .country-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.country-row .country-code { color: var(--muted); font-size: var(--text-xs); font-weight: 600; letter-spacing: .04em; }
+.country-row[aria-pressed="true"] .country-code { color: var(--accent); }
+.country-empty { margin: 0; padding: var(--s3); color: var(--muted); font-size: var(--text-sm); }
+.country-empty[hidden] { display: none; }
+@media (max-width: 650px) { .country-panel { grid-template-columns: 1fr; gap: var(--space-3); padding: var(--space-3); } .country-current { min-height: 0; padding: var(--space-2) var(--space-3); } .country-current-flag { font-size: 2rem; } .country-list { max-height: 16rem; } }
+
+@media (min-width: 651px) {
+  .home-page { max-width: min(100%, 74rem); }
+  .home-page:has(> .home-country-slot > .country-panel) { display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); gap: var(--space-5); align-items: center; padding-top: var(--space-4); }
+  .home-page > .connection-hero { max-width: none; padding-top: 0; }
+  .home-page > .connection-hero .connection-emblem { width: 3.75rem; height: 3.75rem; }
+  .home-page > .connection-hero .mode-selector { margin-top: var(--space-3); }
+  .home-page > .home-country-slot > .country-panel { margin: 0; width: 100%; }
+}

@@ -1,5 +1,14 @@
 import {test, expect} from '@playwright/test';
 
+// The dashboard now opens in Compact by default; expand to the full Console
+// app for legacy specs that navigate the full chrome.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('proxy-router.dashboard.layout.v3', 'console'); } catch {}
+  });
+});
+
+
 /** C13 — the hover tooltip keeps a stable shape, stays in the card, and its caret points at the sample. */
 async function chooseConsole(page: import('@playwright/test').Page, width: number, height: number): Promise<void> {
   await page.setViewportSize({width, height});
