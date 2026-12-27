@@ -85,13 +85,13 @@ test('#241 Connect is disabled and labelled in-flight until the verb resolves', 
   });
   const connect = page.getByRole('button', { name: 'Connect', exact: true });
   await connect.click();
-  await expect(page.getByText('Connecting…')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connecting…' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Connect/ })).toBeDisabled();
   // A second click while in flight must not queue a second verb.
   await connect.click({ force: true }).catch(() => {});
   expect((await page.evaluate(() => (window as unknown as { __invoke: { command: string }[] }).__invoke.filter(e => e.command === 'run_router_action').length))).toBe(1);
   await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
-  await expect(page.getByText('Connecting…')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Connecting…' })).toHaveCount(0);
 });
 
 test('#241 a failing verb leaves a persistent error in the hero', async ({ page }) => {
@@ -118,10 +118,10 @@ test('#241 a throw during the verb does not strand controls busy', async ({ page
     s.__actionGate = release => { (window as unknown as { __release: () => void }).__release = release; };
   });
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await expect(page.getByText('Connecting…')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connecting…' })).toBeVisible();
   await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
   // The finally must clear busy even when the catch path ran.
-  await expect(page.getByText('Connecting…')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Connecting…' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeEnabled();
   await expect(page.locator('#engine-action-error')).toContainText('controller exited 1');
 });

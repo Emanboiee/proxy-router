@@ -72,7 +72,7 @@ main { flex: 1; min-height: 0; overflow: auto; padding: var(--space-5) clamp(var
 .eyebrow, .label, .muted { color: var(--muted); }
 .eyebrow { display: flex; align-items: center; gap: var(--s3); margin: 0 0 var(--s4); font-size: var(--text-sm); text-transform: uppercase; letter-spacing: .08em; }
 .status-dot { display: inline-block; position: relative; width: .65rem; height: .65rem; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 15%, transparent); }
-[data-state="degraded"] .status-dot, [data-state="stale"] .status-dot { background: var(--warning); }
+[data-state="degraded"] .status-dot, [data-state="stale"] .status-dot, [data-state="connecting"] .status-dot { background: var(--warning); }
 [data-state="failed"] .status-dot { background: var(--error); }
 [data-state="offline"] .status-dot, [data-state="disconnected"] .status-dot, [data-state="empty"] .status-dot, [data-state="loading"] .status-dot { background: var(--muted); box-shadow: none; }
 h1 { font-size: clamp(2.6rem, 6vw, var(--hero)); font-weight: 550; letter-spacing: -.055em; line-height: 1.02; margin: 0; text-wrap: balance; }
@@ -600,7 +600,8 @@ button.primary:active,
   50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--success) 7%, transparent); }
 }
 [data-state="connected"] .status-dot { animation: dot-breathe calc(var(--motion-pulse-duration) * 1.5) ease-in-out infinite; }
-[data-state="degraded"] .status-dot {
+[data-state="degraded"] .status-dot,
+[data-state="connecting"] .status-dot {
   background: var(--warning);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--warning) 18%, transparent);
   animation: status-ping var(--motion-pulse-duration) ease-out infinite;

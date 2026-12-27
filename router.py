@@ -1184,7 +1184,15 @@ def write_egress(name: str, profile: Path, record: dict) -> None:
     _hand_back_ownership(path.parent)
 
 
-def _write_proxy_egress(name, record): merged = read_egress(name, proxy_profile_key(name)); merged.update(record); write_egress(name, proxy_profile_key(name), merged)  # #225 merge
+def _write_proxy_egress(name, record):
+    # #225 merge: keep prior quota/block/streak fields, but a CONNECT
+    # rejection restarts the recovery confirmation streak.
+    merged = read_egress(name, proxy_profile_key(name))
+    merged.update(record)
+    if record.get("ok") is False:
+        merged["ok_streak"] = 0
+        merged["recovering"] = True
+    write_egress(name, proxy_profile_key(name), merged)
 
 
 def record_egress(name: str, profile: Path, *, ok: bool, latency_ms: float | None = None,
@@ -1195,6 +1203,13 @@ def record_egress(name: str, profile: Path, *, ok: bool, latency_ms: float | Non
     the companion DNS check is persisted when it could be determined."""
     record = read_egress(name, profile)
     now = int(time.time())
+    # #225 flap hysteresis: remember whether this lane was failing before the
+    # merge below overwrites ``ok``, so a pass after a failure starts a
+    # recovery streak instead of reading healthy on one probe.
+    prior_ok = record.get("ok")
+    prior_failed = (prior_ok is False or record.get("socks_connect_ok") is False
+                    or egress.recovery_pending(record))
+    prior_streak = egress.recovery_streak(record)
     # Keep TLS evidence separate from generic failures: a profile can have
     # historical HTTP errors without those counting as transport death. Scope
     # the streak to the exact target so different routed services cannot poison
@@ -1211,6 +1226,9 @@ def record_egress(name: str, profile: Path, *, ok: bool, latency_ms: float | Non
     record["checked_at"] = now; record["generation"] = egress.config_generation(SING_BOX_CONFIG)  # #225
     if ok:
         for k in ("socks_connect_ok", "socks_connect_code"): record.pop(k, None)  # #225: HTTP success supersedes CONNECT rejection
+        streak = (prior_streak if prior_ok is True else 0) + 1
+        record["ok_streak"] = streak
+        record["recovering"] = bool(prior_failed and streak < egress.RECOVERY_CONFIRMATIONS)
         record["fails"] = 0
         record["last_ok_at"] = now
         record["latency_ms"] = round(float(latency_ms), 2) if latency_ms is not None else None
@@ -1230,6 +1248,8 @@ def record_egress(name: str, profile: Path, *, ok: bool, latency_ms: float | Non
         record["upstream_error_at"] = None
     else:
         record["fails"] = int(record.get("fails") or 0) + 1
+        record["ok_streak"] = 0
+        record["recovering"] = True
         record["latency_ms"] = None
         record["status"] = status
         record["error"] = error or record.get("error")
@@ -5293,65 +5313,8 @@ def _status_report(*, fast: bool = False, fail_closed_unverified: bool = False) 
 
 
 def _macos_dns_snapshot(runner=subprocess.run) -> dict:
-    """Read configured and DHCP DNS state without changing network settings."""
-    configured: dict[str, list[str]] = {}
-    services = network_services(runner)
-    for service in services:
-        try:
-            result = _run_result(runner, ["networksetup", "-getdnsservers", service],
-                                 capture_output=True, text=True, timeout=5)
-        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError):
-            continue
-        if getattr(result, "returncode", 0) != 0:
-            continue
-        servers = []
-        for line in (getattr(result, "stdout", "") or "").splitlines():
-            value = line.strip()
-            try:
-                ipaddress.ip_address(value)
-            except ValueError:
-                continue
-            servers.append(value)
-        configured[service] = servers
-
-    iface = None
-    try:
-        route = _run_result(runner, ["route", "-n", "get", "default"], capture_output=True,
-                            text=True, timeout=5)
-        for line in (getattr(route, "stdout", "") or "").splitlines():
-            if "interface:" in line:
-                iface = line.split()[-1]
-                break
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError):
-        pass
-    dhcp: list[str] = []
-    if iface:
-        try:
-            packet = _run_result(runner, ["ipconfig", "getpacket", iface], capture_output=True,
-                                 text=True, timeout=5)
-            text = getattr(packet, "stdout", "") or ""
-            for value in re.findall(r"(?:domain_name_server|name_server)[^:]*:\s*\(?([^\)]*)\)?",
-                                    text, re.IGNORECASE):
-                for candidate in re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b|[0-9a-fA-F:]{3,}", value):
-                    try:
-                        ipaddress.ip_address(candidate)
-                    except ValueError:
-                        continue
-                    if candidate not in dhcp:
-                        dhcp.append(candidate)
-        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError):
-            pass
-    active = active_service_name(runner)
-    active_configured = configured.get(active or "", [])
-    return {
-        "active_service": active,
-        "configured": configured,
-        "active_configured": active_configured,
-        "dhcp": dhcp,
-        "public_configured": any(not _probe_addr_is_private(server)
-                                  for server in active_configured),
-        "dhcp_available": bool(dhcp),
-    }
+    """Read configured/DHCP DNS state; delegates to macos_proxy (#66)."""
+    return macos_proxy.dns_snapshot(runner)
 
 
 def _direct_https_probe(url: str, *, opener=None, timeout: float = 4.0,
@@ -5508,6 +5471,78 @@ def _cached_network_diagnostic(*, now: float | None = None) -> dict | None:
     return status_snapshot.cached_network_diagnostic(
         NETWORK_DIAGNOSTIC_FILE, status_snapshot.network_generation(PID_FILE, SING_BOX_CONFIG),
         NETWORK_DIAGNOSTIC_MAX_AGE_SECONDS, now=now)
+
+
+# #177: explicit deadline for the inline routed proof on `start`. The probe
+# runs on the user-facing Connect path, so it must be short enough that a dead
+# upstream still returns a bounded, actionable answer instead of hanging.
+START_ROUTED_PROBE_DEADLINE = 8.0
+
+
+def _start_routed_probe(deadline: float = START_ROUTED_PROBE_DEADLINE) -> dict | None:
+    """#177: bounded routed-path proof after an explicit proxy-mode start.
+
+    In proxy mode ``wait_engine`` only proves OUR listener answers — a dead
+    upstream still listens. Probe one configured routed target through the
+    local listener within an explicit deadline, persist the egress outcome for
+    the probed provider and cache the network diagnostic so ``status --json``
+    (tray/dashboard) has fresh evidence immediately instead of waiting for the
+    next background ``doctor --network``.
+
+    Returns the cached diagnostic record, or ``None`` when no configured
+    routed target is available to probe (the cache is left untouched then).
+    """
+    target: tuple[str, Path | None, str] | None = None
+    for provider in _providers:
+        if active_fallback(provider):
+            continue
+        if is_proxy_provider(provider):
+            try:
+                proxy_upstream(provider)
+            except ValueError:
+                continue
+            profile: Path | None = proxy_profile_key(provider)
+        else:
+            profile = _usable_profile(provider)
+            if profile is None:
+                continue
+        url = probe_url_for(provider)
+        if not url or unsafe_probe_target(url):
+            continue
+        target = (provider, profile, url)
+        break
+    if target is None:
+        return None
+    provider, profile, url = target
+    checked_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    generation = status_snapshot.network_generation(PID_FILE, SING_BOX_CONFIG)
+    probe = probe_egress(port=_port, url=url, timeout=max(0.5, float(deadline)))
+    routed = dict(probe)
+    routed["status"] = ("ok" if routed.get("ok") else
+                        ("reachable_http_error" if routed.get("status") is not None
+                         else "routed_path_failed"))
+    healthy = routed["status"] in {"ok", "reachable_http_error"}
+    if profile is not None:
+        try:
+            record_egress(provider, profile, ok=bool(probe.get("ok")),
+                          latency_ms=probe.get("latency_ms"), status=probe.get("status"),
+                          error=probe.get("error"), target=url)
+        except OSError as exc:
+            print(f"router: could not record start egress check: {exc}", file=sys.stderr)
+    diagnostic = {
+        "checked_at": checked_at,
+        "generation": generation,
+        "status": "ok" if healthy else "routed_path_failed",
+        "source": "start",
+        "routed": routed,
+        "routed_url": url,
+        "recovery": None if healthy else provider_lifecycle.warp_hint_for_providers(_providers),
+    }
+    try:
+        _atomic_write(NETWORK_DIAGNOSTIC_FILE, json.dumps(diagnostic, indent=2, sort_keys=True) + "\n")
+    except OSError as exc:
+        print(f"router: could not cache start connectivity check: {exc}", file=sys.stderr)
+    return diagnostic
 
 
 def doctor(network: bool = False) -> int:
@@ -7694,6 +7729,16 @@ def main() -> int:
                             else system_proxy_off())
                 if proxy_rc != 0:
                     return proxy_rc
+            # #177: in proxy mode, prove the routed path inline (bounded) and
+            # cache the result so status/tray/dashboard are truthful right away.
+            if current_mode() == "proxy":
+                diagnostic = _start_routed_probe()
+                if diagnostic is not None and diagnostic["status"] != "ok":
+                    print("router: engine started, but the routed path is not verified "
+                          f"({diagnostic['status']}); run 'router.py doctor --network' for details",
+                          file=sys.stderr)
+                    if diagnostic.get("recovery"):
+                        print(f"router: recovery: {diagnostic['recovery']}", file=sys.stderr)
         return rc
     # (legacy stop branch removed — early stop before load_config is authoritative)
     if args.cmd == "doctor":

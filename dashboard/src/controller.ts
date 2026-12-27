@@ -1,7 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import fixture from './status.json' with { type: 'json' };
 
-export const states = ['connected', 'disconnected', 'degraded', 'offline', 'stale', 'failed', 'empty', 'loading'] as const;
+export const states = ['connected', 'connecting', 'disconnected', 'degraded', 'offline', 'stale', 'failed', 'empty', 'loading'] as const;
 export type PreviewState = typeof states[number];
 export type Connection = 'connected' | 'disconnected' | 'degraded';
 export type RouteMode = 'selective' | 'direct' | 'full';

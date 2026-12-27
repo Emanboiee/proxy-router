@@ -67,6 +67,7 @@ const app = document.querySelector<HTMLDivElement>('#app')!;
 
 const copy: Record<PreviewState, [string, string]> = {
   connected: ['Connected', 'Proxied traffic is protected.'],
+  connecting: ['Connecting…', 'Waiting for routed connectivity to be verified.'],
   disconnected: ['Disconnected', 'Traffic is using your normal connection.'],
   degraded: ['Needs attention', 'Connected with a route that needs attention.'],
   offline: ['Network unavailable', 'Waiting for a usable network.'],

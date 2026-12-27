@@ -6,9 +6,12 @@ hermetic and the router remains the composition layer.
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 import subprocess
 import urllib.parse
+
+import net_safety
 
 _REAL_SUBPROCESS_RUN = subprocess.run
 
@@ -274,3 +277,65 @@ def effective_proxy_matches(effective: dict, port: int) -> bool:
     return bool(effective.get("known")
                 and proxy_endpoint_matches(effective.get("http", {}), port)
                 and proxy_endpoint_matches(effective.get("https", {}), port))
+
+
+def dns_snapshot(runner=subprocess.run) -> dict:
+    """Read configured and DHCP DNS state without changing network settings."""
+    configured: dict[str, list[str]] = {}
+    services = network_services(runner)
+    for service in services:
+        try:
+            result = run_result(runner, ["networksetup", "-getdnsservers", service],
+                                 capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError):
+            continue
+        if getattr(result, "returncode", 0) != 0:
+            continue
+        servers = []
+        for line in (getattr(result, "stdout", "") or "").splitlines():
+            value = line.strip()
+            try:
+                ipaddress.ip_address(value)
+            except ValueError:
+                continue
+            servers.append(value)
+        configured[service] = servers
+
+    iface = None
+    try:
+        route = run_result(runner, ["route", "-n", "get", "default"], capture_output=True,
+                            text=True, timeout=5)
+        for line in (getattr(route, "stdout", "") or "").splitlines():
+            if "interface:" in line:
+                iface = line.split()[-1]
+                break
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError):
+        pass
+    dhcp: list[str] = []
+    if iface:
+        try:
+            packet = run_result(runner, ["ipconfig", "getpacket", iface], capture_output=True,
+                                 text=True, timeout=5)
+            text = getattr(packet, "stdout", "") or ""
+            for value in re.findall(r"(?:domain_name_server|name_server)[^:]*:\s*\(?([^\)]*)\)?",
+                                    text, re.IGNORECASE):
+                for candidate in re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b|[0-9a-fA-F:]{3,}", value):
+                    try:
+                        ipaddress.ip_address(candidate)
+                    except ValueError:
+                        continue
+                    if candidate not in dhcp:
+                        dhcp.append(candidate)
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError, TypeError):
+            pass
+    active = active_service_name(runner)
+    active_configured = configured.get(active or "", [])
+    return {
+        "active_service": active,
+        "configured": configured,
+        "active_configured": active_configured,
+        "dhcp": dhcp,
+        "public_configured": any(not net_safety.addr_is_private(server)
+                                  for server in active_configured),
+        "dhcp_available": bool(dhcp),
+    }
