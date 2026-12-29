@@ -108,21 +108,31 @@ class ProbeTests(unittest.TestCase):
 
     def test_worker_pid_identity_requires_monitor_worker_command(self):
         root = Path("/tmp/proxy-router-monitor")
-        good = subprocess.CompletedProcess(
-            [], 0, stdout=f"python monitor.py --worker --root {root.resolve()} --interval 60\n", stderr=""
-        )
-        with mock.patch.object(monitor.subprocess, "run", return_value=good):
-            self.assertTrue(monitor._pid_matches(1234, root))
-        bad = subprocess.CompletedProcess([], 0, stdout="python unrelated.py --root /tmp/proxy-router-monitor\n", stderr="")
-        with mock.patch.object(monitor.subprocess, "run", return_value=bad):
-            self.assertFalse(monitor._pid_matches(1234, root))
+        good_line = f"python monitor.py --worker --root {root.resolve()} --interval 60\n"
+        bad_line = "python unrelated.py --root /tmp/proxy-router-monitor\n"
+        if os.name == "nt":
+            # Windows reads the command line through engine (ctypes PEB walk),
+            # not `ps`.
+            with mock.patch("engine.win_process_command_line", return_value=good_line):
+                self.assertTrue(monitor._pid_matches(1234, root))
+            with mock.patch("engine.win_process_command_line", return_value=bad_line):
+                self.assertFalse(monitor._pid_matches(1234, root))
+        else:
+            good = subprocess.CompletedProcess([], 0, stdout=good_line, stderr="")
+            with mock.patch.object(monitor.subprocess, "run", return_value=good):
+                self.assertTrue(monitor._pid_matches(1234, root))
+            bad = subprocess.CompletedProcess([], 0, stdout=bad_line, stderr="")
+            with mock.patch.object(monitor.subprocess, "run", return_value=bad):
+                self.assertFalse(monitor._pid_matches(1234, root))
 
     def test_worker_command_is_explicit_and_detached(self):
-        command = monitor.worker_command(Path("/tmp/router"), 77)
+        root = Path("/tmp/router")
+        command = monitor.worker_command(root, 77)
         self.assertIn("--worker", command)
         self.assertIn("--interval", command)
         self.assertIn("77", command)
-        self.assertIn("/tmp/router", command)
+        # The root is passed through verbatim; Windows renders it as \tmp\router.
+        self.assertEqual(command[command.index("--root") + 1], str(root))
 
     def test_missing_router_config_uses_explicit_first_run_defaults(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -195,8 +205,11 @@ class StateTests(unittest.TestCase):
         with mock.patch.object(monitor.subprocess, "Popen", return_value=proc) as popen:
             result = monitor.start(self.root, interval=77)
         self.assertTrue(result["started"])
-        self.assertEqual((self.root / "state" / "monitor" / "pid").read_text(), "4321")
-        self.assertEqual(stat.S_IMODE((self.root / "state" / "monitor" / "pid").stat().st_mode), 0o600)
+        pid_path = self.root / "state" / "monitor" / "pid"
+        self.assertEqual(pid_path.read_text(), "4321")
+        if os.name != "nt":
+            # Windows has no POSIX permission bits; chmod 0600 is a no-op there.
+            self.assertEqual(stat.S_IMODE(pid_path.stat().st_mode), 0o600)
         self.assertTrue((self.root / "state" / "monitor" / "enabled").exists())
         command = popen.call_args.args[0]
         self.assertIn("--worker", command)

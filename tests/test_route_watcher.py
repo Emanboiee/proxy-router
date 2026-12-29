@@ -191,21 +191,35 @@ class RouteWatcherTests(unittest.TestCase):
         w.state_dir(root).mkdir(parents=True)
         w.pid_file(root).write_text("4242", encoding="ascii")
         w.enabled_file(root).write_text("enabled\n", encoding="ascii")
-        matching = SimpleNamespace(
-            returncode=0,
-            stdout=(f"python {Path(w.__file__).resolve()} --worker "
-                    f"--root {root.resolve()} --interval 2.0"),
-            stderr="",
-        )
+        matching_line = (f"python {Path(w.__file__).resolve()} --worker "
+                         f"--root {root.resolve()} --interval 2.0")
+        matching = SimpleNamespace(returncode=0, stdout=matching_line, stderr="")
         gone = SimpleNamespace(returncode=1, stdout="", stderr="")
-        with mock.patch.object(
-            w.subprocess, "run", side_effect=[matching, matching, gone]
-        ), mock.patch.object(w.os, "kill") as kill:
-            self.assertTrue(w._pid_matches(root, 4242))
-            result = w.stop(root)
-        self.assertTrue(result["stopped"])
-        self.assertIn(mock.call(4242, 0), kill.call_args_list)
-        self.assertIn(mock.call(4242, w.signal.SIGTERM), kill.call_args_list)
+        if os.name == "nt":
+            # Windows reads the command line through engine (ctypes), and the
+            # identity check alone proves liveness: no os.kill(pid, 0) probe.
+            seen = {"n": 0}
+
+            def cmdline(pid):
+                seen["n"] += 1
+                return matching_line if seen["n"] <= 2 else None
+
+            with mock.patch("engine.win_process_command_line", side_effect=cmdline), \
+                 mock.patch.object(w.os, "kill") as kill:
+                self.assertTrue(w._pid_matches(root, 4242))
+                result = w.stop(root)
+            self.assertTrue(result["stopped"])
+            self.assertIn(mock.call(4242, w.signal.SIGTERM), kill.call_args_list)
+            self.assertNotIn(mock.call(4242, 0), kill.call_args_list)
+        else:
+            with mock.patch.object(
+                w.subprocess, "run", side_effect=[matching, matching, gone]
+            ), mock.patch.object(w.os, "kill") as kill:
+                self.assertTrue(w._pid_matches(root, 4242))
+                result = w.stop(root)
+            self.assertTrue(result["stopped"])
+            self.assertIn(mock.call(4242, 0), kill.call_args_list)
+            self.assertIn(mock.call(4242, w.signal.SIGTERM), kill.call_args_list)
         self.assertFalse(w.pid_file(root).exists())
         self.assertFalse(w.enabled_file(root).exists())
 
@@ -587,9 +601,10 @@ class RouteWatcherTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         chowned: list[tuple] = []
 
-        with mock.patch.object(os, "geteuid", return_value=0), \
+        # create=True: Windows has no geteuid/chown, the sudo hand-back is POSIX-only.
+        with mock.patch.object(os, "geteuid", return_value=0, create=True), \
              mock.patch.dict(os.environ, {"SUDO_UID": "501", "SUDO_GID": "20"}), \
-             mock.patch.object(os, "chown", side_effect=lambda path, uid, gid: chowned.append((path, uid, gid))):
+             mock.patch.object(os, "chown", side_effect=lambda path, uid, gid: chowned.append((path, uid, gid)), create=True):
             w.append_event(root, {"kind": "probe", "host": "opencode.ai"})
         self.assertEqual(len(chowned), 1)
         path, uid, gid = chowned[0]
@@ -626,8 +641,8 @@ class RouteWatcherTests(unittest.TestCase):
     def test_append_event_does_not_touch_ownership_as_user(self):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        with mock.patch.object(os, "geteuid", return_value=501), \
-             mock.patch.object(os, "chown", side_effect=AssertionError("must not chown as user")):
+        with mock.patch.object(os, "geteuid", return_value=501, create=True), \
+             mock.patch.object(os, "chown", side_effect=AssertionError("must not chown as user"), create=True):
             w.append_event(root, {"kind": "probe", "host": "opencode.ai"})
         self.assertTrue(w.events_file(root).is_file())
 

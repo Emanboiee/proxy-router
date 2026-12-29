@@ -213,7 +213,7 @@ class ChildRegistry:
             )
 
         if pytest_pgid is None:
-            pytest_pgid = os.getpgrp()
+            pytest_pgid = current_pytest_pgid()
 
         if self._child_exited(child):
             self.unregister(child.pid)
@@ -302,6 +302,12 @@ class ChildRegistry:
 _session_registry = ChildRegistry()
 
 
+def current_pytest_pgid() -> int | None:
+    """Current pytest process group, or None where the OS has none (Windows)."""
+    getpgrp = getattr(os, "getpgrp", None)
+    return getpgrp() if getpgrp is not None else None
+
+
 def get_session_registry() -> ChildRegistry:
     return _session_registry
 
@@ -328,7 +334,7 @@ def validate_signal_target(pid: int, *,
     - Positive PIDs must be registered in the child registry.
     """
     if pytest_pgid is None:
-        pytest_pgid = os.getpgrp()
+        pytest_pgid = current_pytest_pgid()
     if registry is None:
         registry = get_session_registry()
 
