@@ -556,6 +556,7 @@ def _pid_matches(pid: int, root: Path) -> bool:
         command_line = engine.win_process_command_line(pid) or ""
         if not command_line:
             return False
+        ok = True
     else:
         try:
             command = ["ps", "-p", str(pid), "-o", "command="]
@@ -563,6 +564,7 @@ def _pid_matches(pid: int, root: Path) -> bool:
         except (OSError, subprocess.TimeoutExpired):
             return False
         command_line = result.stdout or ""
+        ok = result.returncode == 0
     try:
         raw_tokens = shlex.split(command_line, posix=(os.name != "nt"))
         tokens = [
@@ -578,7 +580,7 @@ def _pid_matches(pid: int, root: Path) -> bool:
         if index + 1 < len(tokens):
             root_arg = tokens[index + 1]
     return (
-        result.returncode == 0
+        ok
         and script_ok
         and "--worker" in tokens
         and root_arg == str(root)
@@ -588,10 +590,17 @@ def _pid_matches(pid: int, root: Path) -> bool:
 def _pid_running(pid: int, root: Path | None = None) -> bool:
     if pid <= 0:
         return False
-    try:
-        os.kill(pid, 0)
-    except (OSError, ProcessLookupError):
-        return False
+    if os.name == "nt":
+        import engine
+
+        # os.kill(pid, 0) on Windows is TerminateProcess, not a liveness probe.
+        if not engine.win_pid_alive(pid):
+            return False
+    else:
+        try:
+            os.kill(pid, 0)
+        except (OSError, ProcessLookupError):
+            return False
     return root is None or _pid_matches(pid, Path(root))
 
 

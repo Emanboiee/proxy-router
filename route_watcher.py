@@ -282,7 +282,9 @@ def router_port(root: Path | None = None) -> int:
 
 def _hand_back_ownership(*paths: Path) -> None:
     """Make root-created watcher markers readable by the invoking user."""
-    if os.geteuid() != 0:
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is None or geteuid() != 0:
+        # Windows has no geteuid, and no root/SUDO_UID hand-back to do.
         return
     uid = os.environ.get("SUDO_UID")
     gid = os.environ.get("SUDO_GID")
@@ -1028,6 +1030,10 @@ def _pid_running(pid: int, root: Path | None = None) -> bool:
     root = Path(root) if root is not None else ROOT
     if not _pid_matches(root, pid):
         return False
+    if os.name == "nt":
+        # os.kill(pid, 0) on Windows is TerminateProcess, not a probe: the
+        # command-line identity check above already proved the PID is alive.
+        return True
     try:
         os.kill(pid, 0)
     except (OSError, ProcessLookupError):
@@ -1040,6 +1046,8 @@ def engine_pid_alive(root: Path | None = None) -> bool:
 
     The engine may be root-owned (tun mode) while the watcher runs as the
     regular user; PermissionError from kill(0) still means it is alive.
+    On Windows os.kill(pid, 0) is TerminateProcess, not a probe, so the
+    native engine.win_pid_alive check is used instead.
     """
     root = Path(root) if root is not None else ROOT
     try:
@@ -1048,6 +1056,10 @@ def engine_pid_alive(root: Path | None = None) -> bool:
         return False
     if pid <= 0:
         return False
+    if os.name == "nt":
+        import engine
+
+        return engine.win_pid_alive(pid)
     try:
         os.kill(pid, 0)
         return True

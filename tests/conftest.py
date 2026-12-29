@@ -13,6 +13,7 @@ import pytest
 from tests.safety import (
     classify_command,
     compare_host_snapshots,
+    current_pytest_pgid,
     find_new_descendants,
     get_session_registry,
     normalize_lsof_listener_owners,
@@ -254,7 +255,7 @@ def _per_test_child_cleanup(request):
             try:
                 if registry.cleanup_child(
                     child,
-                    pytest_pgid=os.getpgrp(),
+                    pytest_pgid=current_pytest_pgid(),
                     baseline_pids=_PRE_EXISTING_PIDS,
                 ):
                     live.append(child)
@@ -282,7 +283,7 @@ def pytest_sessionfinish(session, exitstatus):
         try:
             if registry.cleanup_child(
                 child,
-                pytest_pgid=os.getpgrp(),
+                pytest_pgid=current_pytest_pgid(),
                 baseline_pids=_PRE_EXISTING_PIDS,
             ):
                 live_registered.append(child.pid)
