@@ -33,7 +33,10 @@ ROUTER_LINE_CAP = 8000
 # #225 recovery hysteresis (recovering/ok_streak fields in egress + record_egress).
 # -57 in router.py / +8 net: `_macos_dns_snapshot` extracted to macos_proxy.py
 # (#66); the delegating wrapper + leaf imports are the only added lines.
-ROOT_MODULE_LINE_CAP = 25968
+# +21 lines: Windows-safe PID liveness probes and POSIX-free ownership checks
+# (monitor.py +9, route_watcher.py +12) - os.kill(pid, 0) terminates the process
+# on Windows, so the liveness paths need win_pid_alive and geteuid-free checks.
+ROOT_MODULE_LINE_CAP = 25989
 
 def _imported_names(path: Path) -> set[str]:
     tree = ast.parse(path.read_text())
