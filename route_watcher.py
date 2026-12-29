@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 from typing import Callable, Iterable
 
+import pid_identity
 import worker_lock
 
 ROOT = Path(os.environ.get("PROXY_ROUTER_ROOT") or Path(__file__).resolve().parent).resolve()
@@ -959,71 +960,7 @@ def worker(root: Path, interval: float = DEFAULT_INTERVAL, *, sleep: Callable = 
 
 def _pid_matches(root: Path, pid: int) -> bool:
     """Reject recycled/foreign PIDs before status or stop signals them."""
-    if os.name == "nt":
-        import engine
-
-        command = (engine.win_process_command_line(pid) or "").strip()
-        if not command:
-            return False
-    else:
-        try:
-            result = subprocess.run(
-                ["ps", "-p", str(pid), "-o", "command="],
-                capture_output=True, text=True, timeout=3,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-        command = result.stdout.strip()
-    try:
-        raw_argv = shlex.split(command, posix=(os.name != "nt"))
-        argv = [
-            tok[1:-1] if os.name == "nt" and len(tok) >= 2 and tok[0] == tok[-1] == '"' else tok
-            for tok in raw_argv
-        ]
-    except ValueError:
-        argv = []
-    if argv:
-        if "--worker" not in argv:
-            return False
-        if not any(Path(token).name == Path(__file__).resolve().name for token in argv):
-            return False
-    else:
-        # An unquoted quote in a valid filesystem path can make shlex reject
-        # macOS ps output. Keep exact raw identity checks available rather than
-        # misclassifying the live worker as stale.
-        if not re.search(r"(?:^|\s)--worker(?:\s|$)", command):
-            return False
-        script_name = re.escape(Path(__file__).resolve().name)
-        if not re.search(rf"(?:^|[/\s]){script_name}(?:\s|$)", command):
-            return False
-    root_value = None
-    for index, token in enumerate(argv):
-        if token == "--root" and index + 1 < len(argv):
-            root_value = argv[index + 1]
-            break
-        if token.startswith("--root="):
-            root_value = token.split("=", 1)[1]
-            break
-    # The worker was spawned with the caller's root string, which on macOS may
-    # be the symlinked path (/var/folders/...) while resolve() yields the real
-    # path (/private/var/folders/...). Accept either spelling so a spawned
-    # worker is still recognized as ours.
-    expected_roots = {str(Path(root).resolve()), str(Path(root))}
-    if root_value is not None and str(Path(root_value).resolve()) in expected_roots:
-        return True
-    # macOS `ps -o command=` joins argv without shell quoting, so a root with
-    # spaces is split by shlex. start() always places --interval immediately
-    # after --root, giving us an exact raw-command boundary without accepting
-    # prefix impostors such as `<root>-foreign`.
-    for expected_root in expected_roots:
-        if (
-            f"--root {expected_root} --interval " in command
-            or f"--root={expected_root} --interval " in command
-            or command.endswith(f"--root {expected_root}")
-            or command.endswith(f"--root={expected_root}")
-        ):
-            return True
-    return False
+    return pid_identity.pid_matches(pid, root, Path(__file__).resolve())
 
 
 def _pid_running(pid: int, root: Path | None = None) -> bool:

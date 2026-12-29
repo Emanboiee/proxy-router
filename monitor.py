@@ -30,6 +30,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import net_safety
+import pid_identity
 import worker_lock
 
 ROOT = Path(os.environ.get("PROXY_ROUTER_ROOT") or Path(__file__).resolve().parent).resolve()
@@ -547,44 +548,7 @@ def collect_sample(root: Path | None = None, *, opener=_safe_urlopen,
 
 def _pid_matches(pid: int, root: Path) -> bool:
     """Confirm a PID belongs to this monitor worker before trusting/killing it."""
-    if pid <= 0:
-        return False
-    root = Path(root).resolve()
-    if os.name == "nt":
-        import engine
-
-        command_line = engine.win_process_command_line(pid) or ""
-        if not command_line:
-            return False
-        ok = True
-    else:
-        try:
-            command = ["ps", "-p", str(pid), "-o", "command="]
-            result = subprocess.run(command, capture_output=True, text=True, timeout=3)
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-        command_line = result.stdout or ""
-        ok = result.returncode == 0
-    try:
-        raw_tokens = shlex.split(command_line, posix=(os.name != "nt"))
-        tokens = [
-            tok[1:-1] if os.name == "nt" and len(tok) >= 2 and tok[0] == tok[-1] == '"' else tok
-            for tok in raw_tokens
-        ]
-    except ValueError:
-        tokens = command_line.split()
-    script_ok = any(Path(token).name == "monitor.py" for token in tokens)
-    root_arg = None
-    if "--root" in tokens:
-        index = tokens.index("--root")
-        if index + 1 < len(tokens):
-            root_arg = tokens[index + 1]
-    return (
-        ok
-        and script_ok
-        and "--worker" in tokens
-        and root_arg == str(root)
-    )
+    return pid_identity.pid_matches(pid, root, "monitor.py")
 
 
 def _pid_running(pid: int, root: Path | None = None) -> bool:
