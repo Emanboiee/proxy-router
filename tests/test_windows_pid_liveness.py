@@ -18,6 +18,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import engine
 import monitor
+import pid_identity
 import route_watcher as w
 
 
@@ -138,7 +139,11 @@ class MonitorPidTests(unittest.TestCase):
         root = Path("/tmp/proxy-router-monitor")
         line = f"python monitor.py --worker --root {root.resolve()} --interval 60"
         fake_os = SimpleNamespace(name="nt")
-        with mock.patch.object(monitor, "os", fake_os), \
+        # monitor._pid_matches delegates to pid_identity, so the Windows branch
+        # is driven by pid_identity.os (patching monitor.os alone leaves POSIX
+        # CI probing `ps` instead of the mocked engine PEB lookup).
+        with mock.patch.object(pid_identity, "os", fake_os), \
+             mock.patch.object(monitor, "os", fake_os), \
              mock.patch.object(engine, "win_process_command_line", return_value=line):
             self.assertTrue(monitor._pid_matches(1234, root))
 
@@ -146,13 +151,15 @@ class MonitorPidTests(unittest.TestCase):
         root = Path("/tmp/proxy-router-monitor")
         line = "python monitor.py --worker --root /tmp/other --interval 60"
         fake_os = SimpleNamespace(name="nt")
-        with mock.patch.object(monitor, "os", fake_os), \
+        with mock.patch.object(pid_identity, "os", fake_os), \
+             mock.patch.object(monitor, "os", fake_os), \
              mock.patch.object(engine, "win_process_command_line", return_value=line):
             self.assertFalse(monitor._pid_matches(1234, root))
 
     def test_windows_pid_matches_rejects_missing_command_line(self):
         fake_os = SimpleNamespace(name="nt")
-        with mock.patch.object(monitor, "os", fake_os), \
+        with mock.patch.object(pid_identity, "os", fake_os), \
+             mock.patch.object(monitor, "os", fake_os), \
              mock.patch.object(engine, "win_process_command_line", return_value=None):
             self.assertFalse(monitor._pid_matches(1234, Path("/tmp/proxy-router-monitor")))
 

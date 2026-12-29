@@ -104,7 +104,10 @@ def command_line_matches(
         if not re.search(r"(?:^|\s)--worker(?:\s|$)", command):
             return False
         escaped_name = re.escape(script_name)
-        if not re.search(rf"(?:^|[/\\s]){escaped_name}(?:\s|$)", command):
+        # Match a path separator ('/' or '\\') or whitespace before the script
+        # name; raw string keeps the backslash literal while \s is whitespace.
+        sep = r"[/\\\s]"
+        if not re.search(rf"(?:^|{sep}){escaped_name}(?:\s|$)", command):
             return False
 
     # macOS `ps -o command=` joins argv without shell quoting, so a root with

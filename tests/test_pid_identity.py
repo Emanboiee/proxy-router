@@ -33,7 +33,8 @@ class PidIdentityTests(unittest.TestCase):
 
     def test_windows_invalid_quote_falls_back_to_exact_raw_checks(self):
         # A path containing an unmatched quote makes shlex.split(..., posix=False)
-        # raise ValueError; the worker must still be recognized as ours.
+        # split mid-token (Windows ps/PEB output is not shell-quoted), so the
+        # exact raw-command fallback must still recognize the worker.
         root = Path("C:/Users/tester/root's data")
         line = f'python monitor.py --worker --root {root} --interval 60'
         fake_os = self._windows_os()
