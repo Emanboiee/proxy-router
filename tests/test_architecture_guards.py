@@ -36,7 +36,11 @@ ROUTER_LINE_CAP = 8000
 # +21 lines: Windows-safe PID liveness probes and POSIX-free ownership checks
 # (monitor.py +9, route_watcher.py +12) - os.kill(pid, 0) terminates the process
 # on Windows, so the liveness paths need win_pid_alive and geteuid-free checks.
-ROOT_MODULE_LINE_CAP = 25989
+# +43 net lines (pid_identity.py +142 - monitor.py 36 - route_watcher.py 63):
+# shared PID command-line identity helper so monitor and route_watcher apply the
+# same invalid-quote fallback, --root= parsing, and symlinked-root tolerance.
+# +1 line for the platform-independent separator class in the raw fallback.
+ROOT_MODULE_LINE_CAP = 26032
 
 def _imported_names(path: Path) -> set[str]:
     tree = ast.parse(path.read_text())
